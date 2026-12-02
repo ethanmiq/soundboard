@@ -26,6 +26,7 @@ except Exception:  # pragma: no cover
 
 from remote import RemoteServer
 from relay_client import RelayClient
+from trimmer import TrimDialog
 
 try:
     import qrcode
@@ -35,6 +36,7 @@ except Exception:  # pragma: no cover
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
 SOUNDS_DIR = os.path.join(APP_DIR, "sounds")
+LONG_CLIP_SECONDS = 15  # longer files open in the trimmer right after adding
 AUDIO_EXTS = (".wav", ".mp3", ".ogg", ".flac", ".aiff", ".aif", ".opus")
 OFF = "(off)"
 
@@ -391,6 +393,13 @@ class App:
         s.configure("TCombobox", fieldbackground=TILE, background=TILE, foreground=FG,
                     arrowcolor=FG, selectbackground=TILE, selectforeground=FG)
         s.configure("Horizontal.TScale", background=PANEL, troughcolor=TILE)
+        for sty in ("TEntry", "TSpinbox"):
+            s.configure(sty, fieldbackground=TILE, foreground=FG, insertcolor=FG, bordercolor=TILE_HOVER,
+                        lightcolor=TILE, darkcolor=TILE, arrowcolor=FG, background=TILE)
+        s.map("TEntry", fieldbackground=[("readonly", PANEL)])
+        for sty in ("Horizontal.TScrollbar", "Vertical.TScrollbar"):
+            s.configure(sty, background=TILE_HOVER, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED,
+                        lightcolor=TILE_HOVER, darkcolor=TILE_HOVER)
         self.root.option_add("*TCombobox*Listbox.background", PANEL)
         self.root.option_add("*TCombobox*Listbox.foreground", FG)
 
@@ -726,10 +735,10 @@ class App:
         if not paths:
             return
         os.makedirs(SOUNDS_DIR, exist_ok=True)
-        added = 0
+        added, long_ids = 0, []
         for src in paths:
             try:
-                sf.info(src)
+                info = sf.info(src)
             except Exception:
                 messagebox.showerror("Unsupported file", f"Can't read {os.path.basename(src)}.\n"
                                      "Use WAV, MP3, OGG, FLAC or OPUS.")
@@ -742,18 +751,75 @@ class App:
                     dest = f"{base} ({i}){ext}"
                     i += 1
                 shutil.copy2(src, dest)
+            cid = uuid.uuid4().hex[:8]
             self.cfg["clips"].append({
-                "id": uuid.uuid4().hex[:8],
+                "id": cid,
                 "name": os.path.splitext(os.path.basename(src))[0],
                 "path": os.path.relpath(dest, APP_DIR),
                 "hotkey": "", "volume": 1.0,
             })
+            if info.duration > LONG_CLIP_SECONDS:
+                long_ids.append(cid)
             added += 1
         self.save_config()
         self.render_clips()
+        self.set_status(f"Added {added} sound(s).")
+        for cid in long_ids:  # one at a time; each waits for its window to close
+            self.trim(cid, wait=True)
         threading.Thread(target=self.engine.preload,
                          args=([self.abs(c["path"]) for c in self.cfg["clips"]],), daemon=True).start()
-        self.set_status(f"Added {added} sound(s).")
+
+    # ---- trimming
+    def trim(self, cid, wait=False):
+        c = self.clip(cid)
+        if not c:
+            return
+        source = self.abs(c.get("source") or c["path"])
+        if not os.path.exists(source):
+            messagebox.showerror("Trim", f"The original file for “{c['name']}” is missing:\n{source}")
+            return
+        mon = find_device(self.cfg["monitor_output"], "output") if self.cfg["monitor_enabled"] else None
+        dlg = TrimDialog(self.root, c["name"], source, selection=c.get("trim"),
+                         fades=c.get("fades", (5, 30)), preview_device=mon,
+                         preview_settings=_wasapi_settings(),
+                         on_save=lambda d, sel, fades: self._save_trim(cid, source, d, sel, fades))
+        if wait:
+            self.root.wait_window(dlg.win)
+
+    def _save_trim(self, cid, source, dlg, sel, fades):
+        c = self.clip(cid)
+        if not c:
+            return
+        out_dir = os.path.join(SOUNDS_DIR, "trimmed")
+        os.makedirs(out_dir, exist_ok=True)
+        out = os.path.join(out_dir, f"{cid}.wav")
+        self.engine.stop(cid)
+        self.engine.forget(self.abs(c["path"]))
+        self.engine.forget(out)
+        try:
+            dlg.export(out)
+        except Exception as ex:
+            messagebox.showerror("Trim", f"Couldn't save the trimmed clip: {ex}")
+            return
+        c["source"] = os.path.relpath(source, APP_DIR)
+        c["path"] = os.path.relpath(out, APP_DIR)
+        c["trim"] = [round(sel[0], 4), round(sel[1], 4)]
+        c["fades"] = list(fades)
+        self.save_config()
+        threading.Thread(target=self.engine.preload, args=([out],), daemon=True).start()
+        self.set_status(f"Trimmed “{c['name']}” to {sel[1] - sel[0]:.1f} s.")
+
+    def untrim(self, cid):
+        c = self.clip(cid)
+        if not c or not c.get("source"):
+            return
+        self.engine.stop(cid)
+        self.engine.forget(self.abs(c["path"]))
+        c["path"] = c.pop("source")
+        c.pop("trim", None)
+        c.pop("fades", None)
+        self.save_config()
+        self.set_status(f"“{c['name']}” is back to the full recording.")
 
     @staticmethod
     def abs(path):
@@ -780,7 +846,7 @@ class App:
         clips = self.cfg["clips"]
         if not clips:
             tk.Label(self.grid, text="No sounds yet — click “+ Add sounds”.\n"
-                     "Right-click a sound to rename it, set a hotkey, or change its volume.",
+                     "Right-click a sound to trim it, rename it, set a hotkey, or change its volume.",
                      bg=BG, fg=MUTED, font=("Segoe UI", 11), justify="center").grid(
                 row=0, column=0, columnspan=self.COLS, pady=80)
         for n, c in enumerate(clips):
@@ -829,6 +895,9 @@ class App:
         m.add_command(label="Stop", command=lambda: self.engine.stop(cid))
         m.add_separator()
         m.add_command(label="Rename…", command=lambda: self.rename(cid))
+        m.add_command(label="Trim…", command=lambda: self.trim(cid))
+        if self.clip(cid).get("source"):
+            m.add_command(label="Undo trim (use full recording)", command=lambda: self.untrim(cid))
         m.add_command(label="Set hotkey…", command=lambda: self.set_hotkey(cid))
         m.add_command(label="Clear hotkey", command=lambda: self._assign_hotkey(cid, ""))
         m.add_command(label="Volume…", command=lambda: self.set_volume(cid))

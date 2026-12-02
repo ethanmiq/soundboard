@@ -34,6 +34,12 @@ The app auto-selects either of these on first run if it finds one. **Monitor on*
 
 - **+ Add sounds** copies files into `sounds/`.
 - **Left-click** a tile to play it. Clicking it again restarts it.
+- **Trim:** files longer than 15 seconds open in the trimmer as soon as you add them. Any clip can be trimmed later with **right-click → Trim…**. In the trimmer:
+  - Drag across the waveform to select, drag the white handles to adjust, or type exact start and end times.
+  - Scroll to zoom, and press **Space** to preview. The preview plays on your monitor device, not your mic.
+  - Set fade-in and fade-out to avoid clicks.
+
+  Saving writes just the selection to `sounds/trimmed/` and keeps the original, so you can re-trim later or use **Undo trim**.
 - **Right-click** a tile to rename it, set or clear a global hotkey, change its volume (0–200%), reorder it, or remove it.
 - **Stop hotkey** sets a global key that stops everything.
 
