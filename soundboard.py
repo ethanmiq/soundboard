@@ -978,9 +978,17 @@ def main():
     try:
         from ctypes import windll
         windll.shcore.SetProcessDpiAwareness(1)
+        # own taskbar identity, so Windows shows our icon instead of Python's
+        windll.shell32.SetCurrentProcessExplicitAppUserModelID("soundboard.app")
     except Exception:
         pass
     root = tk.Tk()
+    ico = os.path.join(APP_DIR, "soundboard.ico")
+    if os.path.exists(ico):
+        try:
+            root.iconbitmap(default=ico)
+        except Exception:
+            pass
     App(root)
     root.mainloop()
 
