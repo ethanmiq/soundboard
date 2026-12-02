@@ -25,6 +25,12 @@ except Exception:  # pragma: no cover
     keyboard = None
 
 from remote import RemoteServer
+from relay_client import RelayClient
+
+try:
+    import qrcode
+except Exception:  # pragma: no cover
+    qrcode = None
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
@@ -42,7 +48,12 @@ DEFAULT_CONFIG = {
     "passthrough_volume": 1.0,
     "allow_overlap": True,
     "stop_hotkey": "",
-    "remote_enabled": True,    # serve the iPad/phone remote on the LAN
+    "relay_enabled": True,     # phone remote through the cloud relay (no ports / IPs)
+    "relay_url": "https://soundboard.ethmai.com",
+    "relay_device": "",        # generated on first run
+    "relay_secret": "",        # proves this PC owns relay_device; never shown
+    "relay_phone_key": "",     # handed to phones when they pair
+    "remote_enabled": False,   # advanced: also serve the remote directly on the LAN
     "remote_port": 80,         # falls back to 8765 if 80 is taken
     "remote_hostname": "",     # e.g. soundboard.example.com if you have a local DNS record
     "remote_key": "",          # secret in the remote link; generated on first run
@@ -320,6 +331,7 @@ class App:
         self.tiles = {}
         self.capturing = False
         self.remote = None
+        self.relay = None
 
         root.title("Soundboard")
         root.configure(bg=BG)
@@ -331,6 +343,7 @@ class App:
         self.render_clips()
         self.register_hotkeys()
         self.apply_remote()
+        self.apply_relay()
         self._tick()
         root.protocol("WM_DELETE_WINDOW", self.on_close)
 
@@ -349,6 +362,9 @@ class App:
             cfg["monitor_output"] = default_device_name("output")
         if not cfg["remote_key"]:
             cfg["remote_key"] = secrets.token_urlsafe(9)
+        for k in ("relay_device", "relay_secret", "relay_phone_key"):
+            if not cfg[k]:
+                cfg[k] = secrets.token_urlsafe(18)
         return cfg
 
     def save_config(self):
@@ -388,6 +404,9 @@ class App:
         self.stop_hk_btn.pack(side="left")
         self.settings_btn = ttk.Button(top, text="Settings ▾", command=self.toggle_settings)
         self.settings_btn.pack(side="right")
+        ttk.Button(top, text="📱 Pair a phone", command=self.pair_dialog).pack(side="right", padx=8)
+        self.relay_lbl = tk.Label(top, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9))
+        self.relay_lbl.pack(side="right", padx=(0, 4))
 
         self.settings = ttk.Frame(self.root, style="Panel.TFrame", padding=12)
         self._build_settings(self.settings)
@@ -462,7 +481,7 @@ class App:
         url = ttk.Entry(f, textvariable=self.remote_url, state="readonly")
         chk = ttk.Checkbutton(f, text="On", variable=self.remote_on, style="Panel.TCheckbutton",
                               command=self.on_remote_toggle)
-        row(8, "iPad remote", url, chk)
+        row(8, "LAN remote (advanced)", url, chk)
         btns = tk.Frame(f, bg=PANEL)
         btns.grid(row=9, column=1, sticky="w")
         ttk.Button(btns, text="Copy link", command=self.copy_remote_url).pack(side="left")
@@ -486,7 +505,121 @@ class App:
             self.settings_btn.configure(text="Settings ▴")
         self.settings_visible = not self.settings_visible
 
-    # ---- remote
+    # ---- phone remote via relay
+    def apply_relay(self):
+        if self.relay is not None:
+            self.relay.stop()
+            self.relay = None
+        if not self.cfg["relay_enabled"]:
+            self.relay_lbl.configure(text="")
+            return
+        c = self.cfg
+        self.relay = RelayClient(c["relay_url"], c["relay_device"], c["relay_secret"], c["relay_phone_key"],
+                                 self.remote_state, self.play, self.engine.stop_all,
+                                 on_status=lambda s: self.root.after(0, self._relay_status, s))
+        self.relay.start()
+        self._relay_status("connecting…")
+
+    def _relay_status(self, text):
+        ok = text == "connected"
+        self.relay_lbl.configure(text=("● phone remote ready" if ok else f"● phone remote {text}"),
+                                 fg=ACCENT if ok else MUTED)
+
+    def pair_dialog(self):
+        if self.relay is None:
+            messagebox.showinfo("Phone remote", "The phone remote is turned off in config.json (relay_enabled).")
+            return
+        win = tk.Toplevel(self.root, bg=PANEL)
+        win.title("Pair a phone")
+        win.transient(self.root)
+        win.resizable(False, False)
+        body = tk.Frame(win, bg=PANEL, padx=28, pady=22)
+        body.pack()
+
+        tk.Label(body, text="Scan with your phone's camera", bg=PANEL, fg=FG,
+                 font=("Segoe UI Semibold", 12)).pack()
+        if qrcode is not None:
+            qr = qrcode.QRCode(border=2, error_correction=qrcode.constants.ERROR_CORRECT_L)
+            qr.add_data(self.relay.phone_url)
+            qr.make(fit=True)
+            m = qr.get_matrix()
+            cell = max(3, 220 // len(m))
+            size = cell * len(m)
+            cv = tk.Canvas(body, width=size, height=size, bg="white", highlightthickness=0)
+            for y, rowm in enumerate(m):
+                for x, on in enumerate(rowm):
+                    if on:
+                        cv.create_rectangle(x * cell, y * cell, (x + 1) * cell, (y + 1) * cell,
+                                            fill="black", outline="")
+            cv.pack(pady=(10, 16))
+
+        tk.Label(body, text=f"…or open  {self.relay.display_host}  and enter:", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 10)).pack()
+        code_lbl = tk.Label(body, text="……", bg=PANEL, fg=FG, font=("Consolas", 34, "bold"))
+        code_lbl.pack(pady=(4, 0))
+        exp_lbl = tk.Label(body, text="getting a code…", bg=PANEL, fg=MUTED, font=("Segoe UI", 9))
+        exp_lbl.pack()
+        tk.Label(body, text="Tip: after it opens, use Share → Add to Home Screen.", bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 9)).pack(pady=(14, 0))
+
+        btns = tk.Frame(body, bg=PANEL)
+        btns.pack(pady=(16, 0))
+        ttk.Button(btns, text="Copy link", command=lambda: (self.root.clipboard_clear(),
+                   self.root.clipboard_append(self.relay.phone_url))).pack(side="left")
+        ttk.Button(btns, text="Unpair all phones", command=lambda: (win.destroy(), self.unpair_phones())
+                   ).pack(side="left", padx=8)
+        ttk.Button(btns, text="Done", command=win.destroy).pack(side="left")
+
+        state = {"left": 0}
+        self.pair_code_label = code_lbl  # for tests
+
+        def countdown():
+            if not win.winfo_exists():
+                return
+            if state["left"] <= 0:
+                code_lbl.configure(text="……")
+                exp_lbl.configure(text="code expired — reopen this window for a new one")
+                return
+            exp_lbl.configure(text=f"code expires in {state['left'] // 60}:{state['left'] % 60:02d}")
+            state["left"] -= 1
+            win.after(1000, countdown)
+
+        def got(res, err):
+            if not win.winfo_exists():
+                return
+            if err:
+                code_lbl.configure(text="—")
+                exp_lbl.configure(text=f"couldn't get a code ({err}); the QR code still works")
+                return
+            c = res["code"]
+            code_lbl.configure(text=f"{c[:3]} {c[3:]}")
+            state["left"] = int(res.get("expiresIn", 600))
+            countdown()
+
+        def fetch():
+            try:
+                res = self.relay.create_pair_code()
+                self.root.after(0, got, res, None)
+            except Exception as ex:
+                self.root.after(0, got, None, ex)
+
+        threading.Thread(target=fetch, daemon=True).start()
+        win.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
+        y = self.root.winfo_rooty() + 40
+        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    def unpair_phones(self):
+        if not messagebox.askyesno("Unpair all phones", "Disconnect every paired phone or tablet?\n"
+                                   "They'll need to pair again."):
+            return
+        self.cfg["relay_phone_key"] = secrets.token_urlsafe(18)
+        self.save_config()
+        if self.relay is not None:
+            self.relay.set_phone_key(self.cfg["relay_phone_key"])
+        self.set_status("All phones unpaired.")
+
+    # ---- LAN remote
     def remote_state(self):
         return {"clips": [{"id": c["id"], "name": c["name"]} for c in list(self.cfg["clips"])],
                 "playing": sorted(self.engine.playing_ids())}
@@ -835,6 +968,8 @@ class App:
                 pass
         if self.remote is not None:
             self.remote.stop()
+        if self.relay is not None:
+            self.relay.stop()
         self.engine.shutdown()
         self.root.destroy()
 

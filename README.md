@@ -1,12 +1,12 @@
 # Soundboard
 
-A small Windows soundboard that plays audio clips **through your microphone** (Discord, games, Teams, etc.) while you hear them too. It includes a touch-friendly **web remote**, so an old iPad or phone on your desk can work as a button pad.
+A small Windows soundboard that plays audio clips **through your microphone** (Discord, games, Teams, etc.) while you hear them too. A phone or tablet can control it like an app: pair it once with a QR code or a 6-digit code, with no port forwarding and no IP addresses. It works on Wi-Fi or cellular.
 
 - Plays WAV, MP3, OGG, FLAC and OPUS. Clips are resampled automatically to match the output device.
 - Global hotkeys per clip, plus a "stop all" hotkey.
 - Separate volumes for what goes to the mic and what you hear, plus per-clip volume.
 - Optional mic passthrough for virtual-cable setups.
-- A LAN web remote secured with a key. It works on old iOS Safari.
+- A phone remote through a small Cloudflare relay. It works on old iOS Safari, and you can add it to the Home Screen.
 
 ## Install
 
@@ -41,21 +41,46 @@ Global hotkeys don't fire while an app running as administrator has focus, unles
 
 Settings and the clip list are saved in `config.json`. That file is git-ignored because it holds your remote key.
 
-## Web remote (iPad / phone)
+## Phone remote
 
-While the app is open, it serves a touch page on your LAN. It uses port 80, or 8765 if port 80 is taken.
+1. Click **📱 Pair a phone** in the app.
+2. On the phone, either scan the QR code with the camera, or open the relay address shown and type the 6-digit code.
+3. Tap **Share → Add to Home Screen** for a full-screen button pad.
 
-1. Open **Settings → iPad remote → Copy link**. The link looks like `http://<your-pc>/?k=<key>`.
-2. Open that link once on the tablet. The key is then remembered, so the plain address works afterwards.
-3. In Safari, tap **Share → Add to Home Screen** to get a full-screen button pad.
+Tiles turn green while a clip plays. New clips appear on the phone right away. **Unpair all phones** (in the pair window) disconnects every device.
 
-Tiles turn green while their clip is playing, and new clips show up on the remote within a second. **New link (revoke old)** issues a fresh key, and every paired device has to re-pair.
+### How it works
 
-**Nicer address:** if you run local DNS (Pi-hole, router, etc.), add an A record such as `soundboard.example.com` → your PC's IP. Then put that name in **Settings → Remote hostname**. Your PC needs a static IP or a DHCP reservation for this to keep working.
+```
+ phone ──wss──▶  Cloudflare Worker + Durable Object  ◀──wss── PC app
+```
 
-**Firewall:** Windows asks to allow Python the first time the remote starts. Allow it on your private network. If you clicked away from the prompt, add an inbound rule for TCP port 80 (or 8765).
+The PC and the phone both open outbound WebSockets to a per-PC Durable Object, so nothing on your network has to accept incoming connections. Security works like this:
+
+- The PC holds a secret that only it knows. The first connection claims the device ID, and impostor PCs are refused after that.
+- Phones present a key, and the relay stores only its SHA-256 hash.
+- Pairing codes are single-use and expire after 10 minutes. Wrong guesses are rate-limited per IP address.
+
+### Running your own relay
+
+The relay lives in [`relay/`](relay/) and uses the [`cf` CLI](https://developers.cloudflare.com/cf/):
+
+```powershell
+cd relay
+npm install
+# edit cloudflare.config.ts: set `domains` to a hostname on your own zone (or remove it to use workers.dev)
+cf deploy
+```
+
+Then set `"relay_url"` in `config.json` to your relay's URL and restart the app.
+
+## LAN remote (advanced, optional)
+
+Off by default. If it's enabled in **Settings**, the app also serves the same touch page directly on your LAN at `http://<pc-ip>/?k=<key>`. This is useful if your internet goes down. Windows Firewall has to allow Python on your private network.
 
 ## Files
 
 - `soundboard.py` contains the app: GUI, audio engine and hotkeys.
-- `remote.py` contains the web remote server and page.
+- `relay_client.py` connects the app to the relay.
+- `relay/` holds the Cloudflare Worker: relay, pairing, and the phone page.
+- `remote.py` contains the optional LAN remote.

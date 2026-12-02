@@ -1,4 +1,6 @@
-﻿.venv/
+.venv/
 config.json
 sounds/
 __pycache__/
+node_modules/
+.cloudflare/

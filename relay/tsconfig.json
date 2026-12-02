@@ -1,0 +1,1 @@
+{ "compilerOptions": { "allowImportingTsExtensions": true, "allowJs": true, "noEmit": true, "module": "esnext", "moduleResolution": "bundler", "target": "esnext" }, "include": ["src", "cloudflare.config.ts", ".cloudflare/types"] }
