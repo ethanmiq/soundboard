@@ -1,0 +1,4 @@
+﻿.venv/
+config.json
+sounds/
+__pycache__/
