@@ -1,68 +1,97 @@
 // Phone/tablet page. Plain ES5 + flexbox so it runs on old iOS Safari.
+// Same visual language as the desktop app: warm graphite chassis, one colour per pad,
+// dim when idle and fully lit while the sound plays.
 export const PAGE = `<!DOCTYPE html>
-<html><head>
+<html lang="en"><head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Soundboard">
-<meta name="theme-color" content="#16181d">
+<meta name="theme-color" content="#34312D">
 <title>Soundboard</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: rgba(0,0,0,0); }
-  html, body { margin: 0; min-height: 100%; background: #16181d; color: #e8e8ea;
-    font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; }
-  body { padding: 14px 10px 10px; -webkit-touch-callout: none; }
+  html, body { margin: 0; min-height: 100%; background: #34312D; color: #EDE6DA;
+    font-family: "DIN Alternate", Bahnschrift, "Avenir Next Condensed", "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%; }
+  body { padding: 18px 14px 14px; padding-top: calc(18px + env(safe-area-inset-top));
+    -webkit-touch-callout: none; }
   .hide { display: none !important; }
-  .bar { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;
-    padding: 0 6px 12px; }
-  .title { -webkit-flex: 1; flex: 1; font-size: 20px; font-weight: 600; }
-  .sub { font-size: 13px; font-weight: 400; color: #8a8f99; margin-left: 6px; }
-  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #8a2f2f; margin-right: 8px;
-    vertical-align: middle; }
-  .dot.on { background: #4caf7d; }
-  .stop { border: 0; border-radius: 10px; background: #8a2f2f; color: #fff; font-size: 17px; font-weight: 600;
-    padding: 12px 22px; -webkit-appearance: none; }
-  .grid { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap;
-    -webkit-user-select: none; user-select: none; }
-  .tile { width: 25%; padding: 6px; }
-  .btn { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;
-    -webkit-justify-content: center; justify-content: center; text-align: center; height: 120px; padding: 10px;
-    border-radius: 14px; background: #2a2e37; font-size: 18px; font-weight: 600; word-wrap: break-word;
-    -webkit-transition: background .1s; transition: background .1s; }
-  .btn.down { background: #3d4352; -webkit-transform: scale(.97); transform: scale(.97); }
-  .btn.playing { background: #2f6f4f; }
-  .off .btn { opacity: .45; }
-  .msg { color: #8a8f99; text-align: center; width: 100%; padding: 50px 10px; font-size: 17px; line-height: 1.5; }
-  .pair { max-width: 420px; margin: 50px auto 0; text-align: center; padding: 0 16px; }
-  .pair h1 { font-size: 26px; margin: 0 0 8px; }
-  .pair p { color: #8a8f99; font-size: 16px; line-height: 1.5; margin: 0 0 24px; }
-  .code { width: 100%; font-size: 36px; letter-spacing: 10px; text-align: center; padding: 14px; border-radius: 12px;
-    border: 2px solid #343946; background: #1f2229; color: #e8e8ea; -webkit-appearance: none; outline: none; }
-  .code:focus { border-color: #4caf7d; }
-  .go { width: 100%; margin-top: 14px; border: 0; border-radius: 12px; background: #4caf7d; color: #0d1a12;
-    font-size: 19px; font-weight: 700; padding: 16px; -webkit-appearance: none; }
+
+  .bar { display: -webkit-box; display: -webkit-flex; display: flex;
+    -webkit-align-items: center; align-items: center; padding: 0 6px 16px; }
+  .title { -webkit-flex: 1; flex: 1; }
+  .title h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
+  .state { margin-top: 3px; font-size: 14px; color: #A79E90; }
+  .state:before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 4px;
+    background: #A79E90; margin-right: 7px; vertical-align: 1px; }
+  .state.on { color: #5FC7A0; }
+  .state.on:before { background: #5FC7A0; }
+
+  .stop { border: 0; border-radius: 12px; background: #8E423F; color: #EDE6DA; font: inherit;
+    font-size: 18px; font-weight: 700; padding: 15px 24px; -webkit-appearance: none; }
+  .stop:active { background: #B5463F; }
+
+  .grid { display: -webkit-box; display: -webkit-flex; display: flex;
+    -webkit-flex-wrap: wrap; flex-wrap: wrap; -webkit-user-select: none; user-select: none; }
+  .cell { width: 25%; padding: 6px; }
+  .pad { position: relative; height: 132px; padding: 16px 16px 14px; border-radius: 14px; overflow: hidden;
+    color: #EDE6DA; -webkit-transition: -webkit-transform .08s; transition: transform .08s; }
+  .pad .lip { position: absolute; left: 14px; right: 14px; top: 0; height: 4px; border-radius: 0 0 3px 3px; }
+  .pad .name { font-size: 20px; font-weight: 700; line-height: 1.15; word-wrap: break-word;
+    max-height: 70px; overflow: hidden; }
+  .pad .len { position: absolute; right: 16px; bottom: 14px; font-size: 14px; opacity: .7; }
+  .pad .run { position: absolute; left: 8px; right: 8px; bottom: 6px; height: 3px; border-radius: 2px;
+    background: rgba(30,28,26,.25); display: none; }
+  .pad .run i { display: block; height: 3px; width: 0; border-radius: 2px; background: #1E1C1A; }
+  .pad.down { -webkit-transform: scale(.965); transform: scale(.965); }
+  .pad.lit { color: #1E1C1A; }
+  .pad.lit .lip { display: none; }
+  .pad.lit .run { display: block; }
+  .pad.lit .len { opacity: .65; }
+  .off .pad { opacity: .45; }
+
+  .msg { width: 100%; padding: 40px 8px; color: #A79E90; font-size: 18px; line-height: 1.5; }
+  .msg b { display: block; color: #EDE6DA; font-size: 22px; margin-bottom: 4px; }
+
+  .pair { max-width: 440px; margin: 9vh auto 0; padding: 0 10px; }
+  .pair h1 { font-size: 32px; font-weight: 700; margin: 0 0 10px; letter-spacing: -0.01em; }
+  .pair p { color: #A79E90; font-size: 17px; line-height: 1.5; margin: 0 0 26px; }
+  .code { width: 100%; font: inherit; font-size: 44px; font-weight: 700; letter-spacing: 12px; text-align: center;
+    padding: 16px 0 14px 12px; border-radius: 14px; border: 2px solid #524D46; background: #2A2825;
+    color: #F2A541; -webkit-appearance: none; outline: none; }
+  .code::-webkit-input-placeholder { color: #524D46; }
+  .code:focus { border-color: #F2A541; }
+  .go { width: 100%; margin-top: 14px; border: 0; border-radius: 14px; background: #F2A541; color: #1E1C1A;
+    font: inherit; font-size: 20px; font-weight: 700; padding: 18px; -webkit-appearance: none; }
+  .go:active { background: #F6B964; }
   .go[disabled] { opacity: .5; }
-  .err { color: #e57373; min-height: 22px; margin-top: 12px; font-size: 15px; }
-  .foot { text-align: center; padding: 24px 0 8px; }
-  .foot a { color: #5a606b; font-size: 13px; text-decoration: none; }
-  @media (max-width: 700px) { .tile { width: 33.333%; } }
-  @media (max-width: 480px) { .tile { width: 50%; } .btn { height: 100px; font-size: 16px; } }
+  .err { color: #F08A8D; min-height: 24px; margin-top: 14px; font-size: 16px; line-height: 1.4; }
+
+  .foot { padding: 28px 6px 6px; }
+  .foot a { color: #7C7469; font-size: 14px; text-decoration: none; }
+
+  @media (max-width: 760px) { .cell { width: 33.333%; } }
+  @media (max-width: 520px) { .cell { width: 50%; } .pad { height: 112px; } .pad .name { font-size: 18px; }
+    .title h1 { font-size: 22px; } .stop { padding: 13px 18px; font-size: 16px; } }
+  @media (prefers-reduced-motion: reduce) { .pad { -webkit-transition: none; transition: none; } }
 </style>
 </head><body>
 
 <div id="pairView" class="pair hide">
   <h1>Pair with your PC</h1>
-  <p>On your PC, open the Soundboard and click <b>Pair a phone</b>. Then enter the 6-digit code it shows.</p>
-  <input id="code" class="code" type="tel" inputmode="numeric" maxlength="7" placeholder="000000" autocomplete="off">
+  <p>On your PC, open the soundboard and click <b>Pair a phone</b>. Type the 6-digit number it shows.</p>
+  <input id="code" class="code" type="tel" inputmode="numeric" maxlength="7" placeholder="000000"
+    autocomplete="off" aria-label="Pairing number">
   <button id="go" class="go">Pair</button>
-  <div id="err" class="err"></div>
+  <div id="err" class="err" role="alert"></div>
 </div>
 
 <div id="boardView" class="hide">
   <div class="bar">
-    <div class="title"><span id="dot" class="dot"></span>Soundboard<span id="sub" class="sub">connecting…</span></div>
+    <div class="title"><h1>Soundboard</h1><div id="state" class="state">Connecting…</div></div>
     <button class="stop" id="stop">Stop all</button>
   </div>
   <div class="grid" id="grid"></div>
@@ -72,30 +101,37 @@ export const PAGE = `<!DOCTYPE html>
 <script>
 (function () {
   var $ = function (id) { return document.getElementById(id); };
+  var CHASSIS = [64, 60, 55]; // panel colour that idle pads are tinted from
   var store = {
     get: function () { try { return JSON.parse(localStorage.getItem("sb_pair") || "null"); } catch (e) { return null; } },
     set: function (v) { try { localStorage.setItem("sb_pair", JSON.stringify(v)); } catch (e) {} },
     clear: function () { try { localStorage.removeItem("sb_pair"); } catch (e) {} }
   };
 
-  // A QR link carries the pairing in the #fragment (never sent to the server).
+  function hex(c) { c = c.replace("#", ""); return [parseInt(c.substr(0, 2), 16), parseInt(c.substr(2, 2), 16), parseInt(c.substr(4, 2), 16)]; }
+  function mixc(a, b, t) { return "rgb(" + Math.round(a[0] + (b[0] - a[0]) * t) + "," + Math.round(a[1] + (b[1] - a[1]) * t) + "," + Math.round(a[2] + (b[2] - a[2]) * t) + ")"; }
+  function len(d) { if (!d) return ""; if (d < 10) return d.toFixed(1) + " s"; var m = Math.floor(d / 60), s = Math.floor(d % 60); return m + ":" + (s < 10 ? "0" : "") + s; }
+
+  // The QR link carries the pairing in the #fragment, which is never sent to the server.
   function fromHash() {
     var d = /[#&]d=([A-Za-z0-9_-]+)/.exec(location.hash), k = /[#&]k=([A-Za-z0-9_-]+)/.exec(location.hash);
     return d && k ? { d: d[1], k: k[1] } : null;
   }
-  // Keep it in the URL too, so "Add to Home Screen" (separate storage on iOS) stays paired.
+  // Keep it in the URL too, so Add to Home Screen (separate storage on iOS) stays paired.
   function toHash(p) { try { history.replaceState(null, "", "#d=" + p.d + "&k=" + p.k); } catch (e) { location.hash = "d=" + p.d + "&k=" + p.k; } }
 
   var pairing = fromHash() || store.get();
-  var ws = null, retry = 0, pingTimer = null, sig = "", tiles = {}, pcOnline = false, everOpened = false, fails = 0;
+  var ws = null, retry = 0, pingTimer = null, sig = "", pads = {}, pcOnline = false, everOpened = false, fails = 0;
 
   function show(view) {
     $("pairView").className = view === "pair" ? "pair" : "pair hide";
     $("boardView").className = view === "board" ? "" : "hide";
   }
 
-  function status(text, on) { $("sub").innerHTML = ""; $("sub").appendChild(document.createTextNode(text));
-    $("dot").className = on ? "dot on" : "dot"; $("grid").className = on ? "grid" : "grid off"; }
+  function status(text, on) {
+    var s = $("state"); s.innerHTML = ""; s.appendChild(document.createTextNode(text));
+    s.className = on ? "state on" : "state"; $("grid").className = on ? "grid" : "grid off";
+  }
 
   function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 
@@ -108,24 +144,56 @@ export const PAGE = `<!DOCTYPE html>
     el.addEventListener("click", function () { if (!touched) fn(); touched = false; }, false);
   }
 
+  function paint(p) {
+    p.el.style.backgroundColor = p.lit ? p.color : mixc(CHASSIS, p.rgb, 0.2);
+  }
+
   function render(clips) {
     var grid = $("grid");
     grid.innerHTML = "";
-    tiles = {};
-    if (!clips.length) { grid.innerHTML = '<div class="msg">No sounds yet. Add some on your PC.</div>'; return; }
+    pads = {};
+    if (!clips.length) {
+      grid.innerHTML = '<div class="msg"><b>No sounds yet</b>Add some on your PC and they appear here as pads.</div>';
+      return;
+    }
     for (var i = 0; i < clips.length; i++) (function (c) {
-      var wrap = document.createElement("div"), b = document.createElement("div");
-      wrap.className = "tile"; b.className = "btn";
-      b.appendChild(document.createTextNode(c.name));
-      wrap.appendChild(b); grid.appendChild(wrap); tiles[c.id] = b;
-      press(b, function () { send({ t: "play", id: c.id }); });
+      var cell = document.createElement("div"), el = document.createElement("div");
+      var color = c.color || "#F2A541";
+      cell.className = "cell"; el.className = "pad";
+      el.innerHTML = '<span class="lip"></span><div class="name"></div><span class="len"></span><span class="run"><i></i></span>';
+      el.childNodes[0].style.backgroundColor = color;
+      el.childNodes[1].appendChild(document.createTextNode(c.name));
+      el.childNodes[2].appendChild(document.createTextNode(len(c.dur)));
+      cell.appendChild(el); grid.appendChild(cell);
+      var p = { el: el, bar: el.childNodes[3].firstChild, color: color, rgb: hex(color), dur: c.dur || 0, lit: false };
+      pads[c.id] = p; paint(p);
+      press(el, function () { send({ t: "play", id: c.id }); });
     })(clips[i]);
+  }
+
+  function light(p, on) {
+    if (on === p.lit) { if (on && p.restart) run(p); return; }
+    p.lit = on;
+    p.el.className = on ? "pad lit" : "pad";
+    paint(p);
+    if (on) run(p);
+  }
+
+  // The bar runs for the clip's length; it shows roughly how long the sound has left.
+  function run(p) {
+    var b = p.bar;
+    b.style.webkitTransition = b.style.transition = "none";
+    b.style.width = "0";
+    b.offsetWidth; // restart the transition
+    var t = "width " + Math.max(0.1, p.dur) + "s linear";
+    b.style.webkitTransition = b.style.transition = t;
+    b.style.width = "100%";
   }
 
   function setPlaying(list) {
     var on = {};
     for (var i = 0; i < list.length; i++) on[list[i]] = true;
-    for (var id in tiles) { var b = tiles[id], cls = b.className.replace(/ playing/g, ""); b.className = on[id] ? cls + " playing" : cls; }
+    for (var id in pads) light(pads[id], !!on[id]);
   }
 
   function connect() {
@@ -138,21 +206,18 @@ export const PAGE = `<!DOCTYPE html>
     };
     ws.onmessage = function (e) {
       var m; try { m = JSON.parse(e.data); } catch (x) { return; }
-      if (m.t === "pc") { pcOnline = m.online; status(m.online ? "connected" : "PC is offline", m.online); }
+      if (m.t === "pc") { pcOnline = m.online; status(m.online ? "Connected to your PC" : "Your PC is offline. Open the soundboard on it.", m.online); }
       else if (m.t === "state") {
-        if (!pcOnline) { pcOnline = true; status("connected", true); }
+        if (!pcOnline) { pcOnline = true; status("Connected to your PC", true); }
         var s = JSON.stringify(m.clips); if (s !== sig) { sig = s; render(m.clips); }
         setPlaying(m.playing || []);
       }
     };
     ws.onclose = function (e) {
       clearInterval(pingTimer);
-      if (e.code === 4001) return unpair("This device was unpaired from the PC. Pair again to keep using it.");
-      if (!everOpened && ++fails >= 3) {
-        // Handshake keeps failing: the pairing is probably no longer valid.
-        return unpair("Couldn't connect with this pairing. Pair again with a new code.");
-      }
-      status("reconnecting…", false);
+      if (e.code === 4001) return unpair("This device was unpaired from your PC. Pair again to keep using it.");
+      if (!everOpened && ++fails >= 3) return unpair("This pairing no longer works. Pair again with a new number.");
+      status("Reconnecting…", false);
       retry = Math.min(retry + 1, 6);
       setTimeout(connect, 500 * Math.pow(2, retry - 1));
     };
@@ -166,19 +231,20 @@ export const PAGE = `<!DOCTYPE html>
     show("pair");
   }
 
-  function start() { store.set(pairing); toHash(pairing); show("board"); status("connecting…", false); everOpened = false; fails = 0; connect(); }
+  function start() { store.set(pairing); toHash(pairing); show("board"); status("Connecting…", false); everOpened = false; fails = 0; connect(); }
 
   $("go").onclick = function () {
     var code = $("code").value.replace(/\\D/g, "");
-    if (code.length !== 6) { $("err").innerHTML = "Enter the 6 digits shown on your PC."; return; }
-    $("go").disabled = true; $("err").innerHTML = "";
+    $("err").innerHTML = "";
+    if (code.length !== 6) { $("err").appendChild(document.createTextNode("Type all 6 digits shown on your PC.")); return; }
+    $("go").disabled = true;
     var x = new XMLHttpRequest();
     x.open("POST", "/api/pair", true);
     x.setRequestHeader("Content-Type", "application/json");
     x.onreadystatechange = function () {
       if (x.readyState !== 4) return;
       $("go").disabled = false;
-      var r; try { r = JSON.parse(x.responseText); } catch (e) { r = { error: "Couldn't reach the server. Check your connection." }; }
+      var r; try { r = JSON.parse(x.responseText); } catch (e) { r = { error: "Couldn't reach the server. Check your connection and try again." }; }
       if (r.error) { $("err").appendChild(document.createTextNode(r.error)); return; }
       $("code").value = ""; pairing = { d: r.d, k: r.k }; start();
     };

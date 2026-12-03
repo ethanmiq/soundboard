@@ -109,10 +109,10 @@ class RemoteServer:
 
 LOCKED = """<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Soundboard</title></head>
-<body style="background:#16181d;color:#e8e8ea;font-family:-apple-system,Helvetica,Arial,sans-serif;
+<body style="background:#34312D;color:#EDE6DA;font-family:-apple-system,Helvetica,Arial,sans-serif;
 text-align:center;padding:60px 20px">
 <h2>This device isn't paired yet</h2>
-<p style="color:#8a8f99">On the PC, open the soundboard's Settings and use <b>Copy link</b>.
+<p style="color:#A79E90">On the PC, open the soundboard's Settings and use <b>Copy link</b>.
 Open that link here once. After that, the plain address works.</p></body></html>"""
 
 PAGE = r"""<!DOCTYPE html>
@@ -126,27 +126,27 @@ PAGE = r"""<!DOCTYPE html>
 <title>Soundboard</title>
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: rgba(0,0,0,0); -webkit-user-select: none; user-select: none; }
-  html, body { margin: 0; height: 100%; background: #16181d; color: #e8e8ea;
-    font-family: -apple-system, "Helvetica Neue", Helvetica, Arial, sans-serif; }
+  html, body { margin: 0; height: 100%; background: #34312D; color: #EDE6DA;
+    font-family: "DIN Alternate", Bahnschrift, "Avenir Next Condensed", "Helvetica Neue", Arial, sans-serif; }
   body { padding: 14px 10px 10px; -webkit-touch-callout: none; }
   .bar { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;
     padding: 0 6px 12px; }
   .title { -webkit-flex: 1; flex: 1; font-size: 20px; font-weight: 600; }
   .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #555; margin-right: 8px;
     vertical-align: middle; }
-  .dot.on { background: #4caf7d; }
-  .stop { border: 0; border-radius: 10px; background: #8a2f2f; color: #fff; font-size: 17px; font-weight: 600;
+  .dot.on { background: #5FC7A0; }
+  .stop { border: 0; border-radius: 10px; background: #8E423F; color: #fff; font-size: 17px; font-weight: 600;
     padding: 12px 22px; -webkit-appearance: none; }
-  .stop:active { background: #b03b3b; }
+  .stop:active { background: #B5463F; }
   .grid { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-flex-wrap: wrap; flex-wrap: wrap; }
   .tile { width: 25%; padding: 6px; }
   .btn { display: -webkit-box; display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;
     -webkit-justify-content: center; justify-content: center; text-align: center; height: 120px; padding: 10px;
-    border-radius: 14px; background: #2a2e37; font-size: 18px; font-weight: 600; word-wrap: break-word;
+    border-radius: 14px; background: #4A4640; font-size: 18px; font-weight: 600; word-wrap: break-word;
     -webkit-transition: background .1s; transition: background .1s; }
-  .btn.down { background: #3d4352; -webkit-transform: scale(.97); transform: scale(.97); }
-  .btn.playing { background: #2f6f4f; }
-  .empty { color: #8a8f99; text-align: center; width: 100%; padding: 60px 0; font-size: 17px; }
+  .btn.down { background: #5A554D; -webkit-transform: scale(.97); transform: scale(.97); }
+  .btn.playing { background: #F2A541; color: #1E1C1A; }
+  .empty { color: #A79E90; text-align: center; width: 100%; padding: 60px 0; font-size: 17px; }
   @media (max-width: 700px) { .tile { width: 33.333%; } }
   @media (max-width: 480px) { .tile { width: 50%; } .btn { height: 100px; font-size: 16px; } }
 </style>

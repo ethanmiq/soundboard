@@ -27,6 +27,9 @@ except Exception:  # pragma: no cover
 from remote import RemoteServer
 from relay_client import RelayClient
 from trimmer import TrimDialog
+from theme import (AMBER, BONE, CHASSIS, CORAL, DUST, EDGE, INK, PAD_COLORS, WELL, font, hover as pad_hover,
+                   mix, pad_color, round_rect, style_ttk, unlit)
+import theme
 
 try:
     import qrcode
@@ -213,6 +216,10 @@ class Bus:
         with self.lock:
             return {v.clip_id for v in self.voices if not v.stopped}
 
+    def progress(self):
+        with self.lock:
+            return {v.clip_id: v.pos / max(1, len(v.data)) for v in self.voices if not v.stopped}
+
     def _callback(self, out, frames, _time, _status):
         out.fill(0)
         with self.lock:
@@ -287,6 +294,12 @@ class Engine:
     def playing_ids(self):
         return self.mic.playing_ids() | self.monitor.playing_ids()
 
+    def progress(self):
+        out = self.monitor.progress()
+        for k, v in self.mic.progress().items():
+            out[k] = max(v, out.get(k, 0.0))
+        return out
+
     def set_passthrough(self, device):
         if self.pass_stream is not None:
             try:
@@ -318,8 +331,10 @@ class Engine:
 
 
 # --------------------------------------------------------------------------- UI
-BG, PANEL, FG, MUTED = "#16181d", "#1f2229", "#e8e8ea", "#8a8f99"
-TILE, TILE_HOVER, TILE_PLAYING, ACCENT = "#2a2e37", "#343946", "#2f6f4f", "#4caf7d"
+BG, PANEL, FG, MUTED = CHASSIS, theme.PANEL, BONE, DUST
+TILE, TILE_HOVER, ACCENT = EDGE, mix(EDGE, BONE, 0.12), AMBER
+MINT = PAD_COLORS[3][1]
+PAD_H = 104
 
 
 class App:
@@ -331,14 +346,15 @@ class App:
         self.save_config()  # persist generated defaults (e.g. the remote key)
         self.engine = Engine()
         self.tiles = {}
+        self.durs = {}
         self.capturing = False
         self.remote = None
         self.relay = None
 
         root.title("Soundboard")
         root.configure(bg=BG)
-        root.geometry("760x560")
-        root.minsize(560, 400)
+        root.geometry("880x620")
+        root.minsize(600, 440)
         self._style()
         self._build()
         self.apply_devices(initial=True)
@@ -377,141 +393,163 @@ class App:
 
     # ---- layout
     def _style(self):
-        s = ttk.Style()
-        s.theme_use("clam")
-        s.configure(".", background=BG, foreground=FG, fieldbackground=PANEL)
-        s.configure("Panel.TFrame", background=PANEL)
-        s.configure("Panel.TLabel", background=PANEL, foreground=FG)
-        s.configure("Muted.TLabel", background=PANEL, foreground=MUTED)
-        s.configure("Status.TLabel", background=BG, foreground=MUTED)
-        s.configure("Panel.TCheckbutton", background=PANEL, foreground=FG)
-        s.map("Panel.TCheckbutton", background=[("active", PANEL)])
-        s.configure("TButton", background=TILE, foreground=FG, borderwidth=0, padding=(12, 6))
-        s.map("TButton", background=[("active", TILE_HOVER)])
-        s.configure("Accent.TButton", background=ACCENT, foreground="#0d1a12")
-        s.map("Accent.TButton", background=[("active", "#5cc28d")])
-        s.configure("TCombobox", fieldbackground=TILE, background=TILE, foreground=FG,
-                    arrowcolor=FG, selectbackground=TILE, selectforeground=FG)
-        s.configure("Horizontal.TScale", background=PANEL, troughcolor=TILE)
-        for sty in ("TEntry", "TSpinbox"):
-            s.configure(sty, fieldbackground=TILE, foreground=FG, insertcolor=FG, bordercolor=TILE_HOVER,
-                        lightcolor=TILE, darkcolor=TILE, arrowcolor=FG, background=TILE)
-        s.map("TEntry", fieldbackground=[("readonly", PANEL)])
-        for sty in ("Horizontal.TScrollbar", "Vertical.TScrollbar"):
-            s.configure(sty, background=TILE_HOVER, troughcolor=BG, bordercolor=BG, arrowcolor=MUTED,
-                        lightcolor=TILE_HOVER, darkcolor=TILE_HOVER)
-        self.root.option_add("*TCombobox*Listbox.background", PANEL)
-        self.root.option_add("*TCombobox*Listbox.foreground", FG)
+        style_ttk(self.root)
 
     def _build(self):
-        top = tk.Frame(self.root, bg=BG)
-        top.pack(fill="x", padx=12, pady=(12, 6))
-        ttk.Button(top, text="+ Add sounds", style="Accent.TButton",
-                   command=self.add_sounds).pack(side="left")
-        ttk.Button(top, text="■ Stop all", command=self.engine.stop_all).pack(side="left", padx=8)
-        self.stop_hk_btn = ttk.Button(top, command=self.set_stop_hotkey)
-        self.stop_hk_btn.pack(side="left")
-        self.settings_btn = ttk.Button(top, text="Settings ▾", command=self.toggle_settings)
+        head = tk.Frame(self.root, bg=BG)
+        head.pack(fill="x", padx=20, pady=(16, 0))
+        tk.Label(head, text="Soundboard", bg=BG, fg=FG, font=font(18, "semibold")).pack(side="left")
+        self.settings_btn = ttk.Button(head, text="Settings", style="Quiet.TButton", command=self.toggle_settings)
         self.settings_btn.pack(side="right")
-        ttk.Button(top, text="📱 Pair a phone", command=self.pair_dialog).pack(side="right", padx=8)
-        self.relay_lbl = tk.Label(top, text="", bg=BG, fg=MUTED, font=("Segoe UI", 9))
-        self.relay_lbl.pack(side="right", padx=(0, 4))
+        ttk.Button(head, text="Pair a phone", command=self.pair_dialog).pack(side="right", padx=(0, 6))
+        self.relay_lbl = tk.Label(head, text="", bg=BG, fg=MUTED, font=font(9))
+        self.relay_lbl.pack(side="right", padx=(0, 12))
 
-        self.settings = ttk.Frame(self.root, style="Panel.TFrame", padding=12)
+        bar = tk.Frame(self.root, bg=BG)
+        bar.pack(fill="x", padx=20, pady=(12, 4))
+        ttk.Button(bar, text="Add sounds", style="Primary.TButton", command=self.add_sounds).pack(side="left")
+        ttk.Button(bar, text="Stop all", style="Stop.TButton", command=self.engine.stop_all).pack(
+            side="left", padx=(8, 0))
+        self.stop_hk_btn = ttk.Button(bar, style="Quiet.TButton", command=self.set_stop_hotkey)
+        self.stop_hk_btn.pack(side="left", padx=(4, 0))
+
+        self.settings_win = tk.Toplevel(self.root, bg=PANEL)
+        self.settings_win.withdraw()
+        self.settings_win.title("Soundboard settings")
+        self.settings_win.transient(self.root)
+        self.settings_win.minsize(780, 0)
+        self.settings_win.protocol("WM_DELETE_WINDOW", self.toggle_settings)
+        self.settings = tk.Frame(self.settings_win, bg=PANEL, padx=24, pady=20)
+        self.settings.pack(fill="both", expand=True)
         self._build_settings(self.settings)
         self.settings_visible = False
 
-        # scrollable grid
+        # scrollable pad grid
         wrap = tk.Frame(self.root, bg=BG)
-        wrap.pack(fill="both", expand=True, padx=12, pady=6)
+        wrap.pack(fill="both", expand=True, padx=14, pady=(6, 0))
         self.wrap = wrap
         self.canvas = tk.Canvas(wrap, bg=BG, highlightthickness=0)
         sb = ttk.Scrollbar(wrap, orient="vertical", command=self.canvas.yview)
         self.grid = tk.Frame(self.canvas, bg=BG)
         self.grid.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.grid_win = self.canvas.create_window((0, 0), window=self.grid, anchor="nw")
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self.grid_win, width=e.width))
-        self.canvas.configure(yscrollcommand=sb.set)
+        self.canvas.bind("<Configure>", self._on_grid_resize)
+        self.vbar = sb
+
+        def yset(lo, hi):
+            sb.set(lo, hi)
+            need = float(lo) > 0.0 or float(hi) < 1.0
+            if need and not sb.winfo_ismapped():
+                sb.pack(side="right", fill="y", before=self.canvas)
+            elif not need and sb.winfo_ismapped():
+                sb.pack_forget()
+
+        self.canvas.configure(yscrollcommand=yset)
         self.canvas.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
-        self.canvas.bind_all("<MouseWheel>", lambda e: self.canvas.yview_scroll(int(-e.delta / 120), "units"))
+        self.canvas.bind_all("<MouseWheel>", self._on_wheel)
 
         self.status = ttk.Label(self.root, style="Status.TLabel", anchor="w")
-        self.status.pack(fill="x", padx=12, pady=(0, 8))
+        self.status.pack(fill="x", padx=20, pady=(4, 10))
+
+    def _on_wheel(self, e):
+        w = self.root.winfo_containing(e.x_root, e.y_root)
+        if w is not None and str(w).startswith(str(self.wrap)):
+            self.canvas.yview_scroll(int(-e.delta / 120), "units")
+
+    def _on_grid_resize(self, e):
+        self.canvas.itemconfigure(self.grid_win, width=e.width)
+        cols = max(2, min(6, e.width // 190))
+        if cols != self.COLS:
+            self.COLS = cols
+            self.render_clips()
 
     def _build_settings(self, f):
         outs = [n for _, n in list_devices("output")]
         ins = [OFF] + [n for _, n in list_devices("input")]
         f.columnconfigure(1, weight=1)
+        r = [0]
 
-        def row(r, label, widget, extra=None):
-            ttk.Label(f, text=label, style="Panel.TLabel").grid(row=r, column=0, sticky="w", pady=4, padx=(0, 10))
-            widget.grid(row=r, column=1, sticky="ew", pady=4)
+        def head(text, first=False):
+            ttk.Label(f, text=text, style="Head.TLabel").grid(row=r[0], column=0, columnspan=3, sticky="w",
+                                                              pady=(0 if first else 16, 6))
+            r[0] += 1
+
+        def row(label, widget, extra=None):
+            ttk.Label(f, text=label, style="Panel.TLabel").grid(row=r[0], column=0, sticky="w", pady=4,
+                                                                padx=(0, 16))
+            widget.grid(row=r[0], column=1, sticky="ew", pady=4)
             if extra is not None:
-                extra.grid(row=r, column=2, sticky="w", padx=(10, 0))
+                extra.grid(row=r[0], column=2, sticky="w", padx=(12, 0))
+            r[0] += 1
 
+        def hint(text):
+            ttk.Label(f, text=text, style="Muted.TLabel").grid(row=r[0], column=1, columnspan=2, sticky="w",
+                                                               pady=(0, 4))
+            r[0] += 1
+
+        head("Audio", first=True)
         self.mic_var = tk.StringVar(value=self.cfg["mic_output"] or "")
         cb = ttk.Combobox(f, textvariable=self.mic_var, values=outs, state="readonly")
         cb.bind("<<ComboboxSelected>>", lambda e: self.on_device_change())
-        row(0, "Send to mic via", cb)
+        row("Send sounds to", cb)
+        hint("The device your mic listens to, such as SteelSeries Sonar - Microphone or CABLE Input.")
 
         self.mon_var = tk.StringVar(value=self.cfg["monitor_output"] or "")
         self.mon_on = tk.BooleanVar(value=self.cfg["monitor_enabled"])
         cb = ttk.Combobox(f, textvariable=self.mon_var, values=outs, state="readonly")
         cb.bind("<<ComboboxSelected>>", lambda e: self.on_device_change())
-        chk = ttk.Checkbutton(f, text="Hear it", variable=self.mon_on, style="Panel.TCheckbutton",
+        chk = ttk.Checkbutton(f, text="Hear sounds", variable=self.mon_on, style="Panel.TCheckbutton",
                               command=self.on_device_change)
-        row(1, "Monitor on", cb, chk)
+        row("Listen on", cb, chk)
 
         self.pass_var = tk.StringVar(value=self.cfg["passthrough_input"] or OFF)
         cb = ttk.Combobox(f, textvariable=self.pass_var, values=ins, state="readonly")
         cb.bind("<<ComboboxSelected>>", lambda e: self.on_device_change())
-        row(2, "Mic passthrough", cb)
-        ttk.Label(f, text="Only for VB-Cable setups — Sonar already mixes your headset mic in.",
-                  style="Muted.TLabel").grid(row=3, column=1, sticky="w")
+        row("Mic passthrough", cb)
+        hint("Only for VB-Cable setups. Sonar already mixes your headset mic in.")
 
         self.vol_vars = {}
-        for r, (key, label) in enumerate(
-            [("sound_volume", "Sound volume"), ("monitor_volume", "Monitor volume"),
-             ("passthrough_volume", "Passthrough volume")], start=4):
+        for key, label in (("sound_volume", "Sound level"), ("monitor_volume", "Listening level"),
+                           ("passthrough_volume", "Passthrough level")):
             v = tk.DoubleVar(value=self.cfg[key])
             self.vol_vars[key] = v
-            ttk.Scale(f, from_=0, to=1.5, variable=v, command=lambda _=None: self.on_volume()).grid(
-                row=r, column=1, sticky="ew", pady=4)
-            ttk.Label(f, text=label, style="Panel.TLabel").grid(row=r, column=0, sticky="w", padx=(0, 10))
+            row(label, theme.slider(f, v, lambda _=None: self.on_volume()))
 
         self.overlap = tk.BooleanVar(value=self.cfg["allow_overlap"])
-        ttk.Checkbutton(f, text="Let clips overlap (off = new clip stops the others)",
-                        variable=self.overlap, style="Panel.TCheckbutton",
-                        command=self.on_volume).grid(row=7, column=1, sticky="w", pady=(6, 0))
+        row("", ttk.Checkbutton(f, text="Let sounds overlap", variable=self.overlap,
+                                style="Panel.TCheckbutton", command=self.on_volume))
+        hint("When off, starting a sound stops the others.")
 
+        head("Local network remote")
         self.remote_on = tk.BooleanVar(value=self.cfg["remote_enabled"])
         self.remote_url = tk.StringVar()
         url = ttk.Entry(f, textvariable=self.remote_url, state="readonly")
         chk = ttk.Checkbutton(f, text="On", variable=self.remote_on, style="Panel.TCheckbutton",
                               command=self.on_remote_toggle)
-        row(8, "LAN remote (advanced)", url, chk)
+        row("Link", url, chk)
         btns = tk.Frame(f, bg=PANEL)
-        btns.grid(row=9, column=1, sticky="w")
         ttk.Button(btns, text="Copy link", command=self.copy_remote_url).pack(side="left")
-        ttk.Button(btns, text="New link (revoke old)", command=self.new_remote_key).pack(side="left", padx=8)
-        ttk.Label(f, text="Open the link in Safari on a device on the same Wi-Fi, then Share → Add to Home Screen.",
-                  style="Muted.TLabel").grid(row=10, column=1, sticky="w", pady=(4, 0))
+        ttk.Button(btns, text="Make a new link", command=self.new_remote_key).pack(side="left", padx=8)
+        row("", btns)
+        hint("Serves the remote straight from this PC on your Wi-Fi. Pair a phone works without it.")
         self.host_var = tk.StringVar(value=self.cfg.get("remote_hostname", ""))
         host = ttk.Entry(f, textvariable=self.host_var)
         host.bind("<Return>", lambda e: self.on_hostname())
         host.bind("<FocusOut>", lambda e: self.on_hostname())
-        row(11, "Remote hostname", host)
-        ttk.Label(f, text="Optional: a local DNS name pointing at this PC (blank = use its IP).",
-                  style="Muted.TLabel").grid(row=12, column=1, sticky="w")
+        row("Hostname", host)
+        hint("Optional local DNS name for this PC. Leave blank to use its IP address.")
 
     def toggle_settings(self):
+        w = self.settings_win
         if self.settings_visible:
-            self.settings.pack_forget()
-            self.settings_btn.configure(text="Settings ▾")
+            w.withdraw()
         else:
-            self.settings.pack(fill="x", padx=12, pady=6, before=self.wrap)
-            self.settings_btn.configure(text="Settings ▴")
+            w.update_idletasks()
+            x = self.root.winfo_rootx() + 40
+            y = self.root.winfo_rooty() + 60
+            w.geometry(f"+{x}+{y}")
+            w.deiconify()
+            w.lift()
         self.settings_visible = not self.settings_visible
 
     # ---- phone remote via relay
@@ -531,8 +569,8 @@ class App:
 
     def _relay_status(self, text):
         ok = text == "connected"
-        self.relay_lbl.configure(text=("● phone remote ready" if ok else f"● phone remote {text}"),
-                                 fg=ACCENT if ok else MUTED)
+        self.relay_lbl.configure(text="●  Phone remote ready" if ok else f"●  Phone remote {text}",
+                                 fg=MINT if ok else MUTED)
 
     def pair_dialog(self):
         if self.relay is None:
@@ -542,42 +580,51 @@ class App:
         win.title("Pair a phone")
         win.transient(self.root)
         win.resizable(False, False)
-        body = tk.Frame(win, bg=PANEL, padx=28, pady=22)
+        body = tk.Frame(win, bg=PANEL, padx=28, pady=24)
         body.pack()
 
-        tk.Label(body, text="Scan with your phone's camera", bg=PANEL, fg=FG,
-                 font=("Segoe UI Semibold", 12)).pack()
+        tk.Label(body, text="Pair a phone", bg=PANEL, fg=FG, font=font(16, "semibold")).grid(
+            row=0, column=0, columnspan=2, sticky="w")
+        tk.Label(body, text="Scan the square with your phone's camera, or type the number "
+                            f"at {self.relay.display_host}.",
+                 bg=PANEL, fg=MUTED, font=font(10), wraplength=440, justify="left").grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(4, 18))
+
         if qrcode is not None:
-            qr = qrcode.QRCode(border=2, error_correction=qrcode.constants.ERROR_CORRECT_L)
+            qr = qrcode.QRCode(border=0, error_correction=qrcode.constants.ERROR_CORRECT_L)
             qr.add_data(self.relay.phone_url)
             qr.make(fit=True)
             m = qr.get_matrix()
-            cell = max(3, 220 // len(m))
-            size = cell * len(m)
-            cv = tk.Canvas(body, width=size, height=size, bg="white", highlightthickness=0)
+            cell = max(3, 184 // len(m))
+            pad = 14
+            size = cell * len(m) + pad * 2
+            cv = tk.Canvas(body, width=size, height=size, bg=PANEL, highlightthickness=0)
+            round_rect(cv, 0, 0, size, size, 12, fill=BONE, outline="")
             for y, rowm in enumerate(m):
                 for x, on in enumerate(rowm):
                     if on:
-                        cv.create_rectangle(x * cell, y * cell, (x + 1) * cell, (y + 1) * cell,
-                                            fill="black", outline="")
-            cv.pack(pady=(10, 16))
+                        cv.create_rectangle(pad + x * cell, pad + y * cell, pad + (x + 1) * cell,
+                                            pad + (y + 1) * cell, fill=INK, outline="")
+            cv.grid(row=2, column=0, sticky="nw")
 
-        tk.Label(body, text=f"…or open  {self.relay.display_host}  and enter:", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 10)).pack()
-        code_lbl = tk.Label(body, text="……", bg=PANEL, fg=FG, font=("Consolas", 34, "bold"))
-        code_lbl.pack(pady=(4, 0))
-        exp_lbl = tk.Label(body, text="getting a code…", bg=PANEL, fg=MUTED, font=("Segoe UI", 9))
-        exp_lbl.pack()
-        tk.Label(body, text="Tip: after it opens, use Share → Add to Home Screen.", bg=PANEL, fg=MUTED,
-                 font=("Segoe UI", 9)).pack(pady=(14, 0))
+        side = tk.Frame(body, bg=PANEL)
+        side.grid(row=2, column=1, sticky="nw", padx=(24, 0))
+        tk.Label(side, text="Pairing number", bg=PANEL, fg=MUTED, font=font(10)).pack(anchor="w")
+        code_lbl = tk.Label(side, text="…", bg=PANEL, fg=AMBER, font=font(40, "semibold"))
+        code_lbl.pack(anchor="w")
+        exp_lbl = tk.Label(side, text="Getting a number…", bg=PANEL, fg=MUTED, font=font(9))
+        exp_lbl.pack(anchor="w")
+        tk.Label(side, text="Once it opens, tap Share, then Add to Home Screen, to keep it like an app.",
+                 bg=PANEL, fg=MUTED, font=font(9), wraplength=210, justify="left").pack(anchor="w", pady=(18, 0))
 
         btns = tk.Frame(body, bg=PANEL)
-        btns.pack(pady=(16, 0))
+        btns.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(22, 0))
+        ttk.Button(btns, text="Done", style="Primary.TButton", command=win.destroy).pack(side="right")
         ttk.Button(btns, text="Copy link", command=lambda: (self.root.clipboard_clear(),
-                   self.root.clipboard_append(self.relay.phone_url))).pack(side="left")
-        ttk.Button(btns, text="Unpair all phones", command=lambda: (win.destroy(), self.unpair_phones())
-                   ).pack(side="left", padx=8)
-        ttk.Button(btns, text="Done", command=win.destroy).pack(side="left")
+                   self.root.clipboard_append(self.relay.phone_url),
+                   exp_lbl.configure(text="Link copied."))).pack(side="right", padx=8)
+        ttk.Button(btns, text="Unpair all phones", style="Quiet.TButton",
+                   command=lambda: (win.destroy(), self.unpair_phones())).pack(side="left")
 
         state = {"left": 0}
         self.pair_code_label = code_lbl  # for tests
@@ -586,10 +633,10 @@ class App:
             if not win.winfo_exists():
                 return
             if state["left"] <= 0:
-                code_lbl.configure(text="……")
-                exp_lbl.configure(text="code expired — reopen this window for a new one")
+                code_lbl.configure(text="…", fg=MUTED)
+                exp_lbl.configure(text="This number expired. Close and reopen this window for a new one.")
                 return
-            exp_lbl.configure(text=f"code expires in {state['left'] // 60}:{state['left'] % 60:02d}")
+            exp_lbl.configure(text=f"Works for {state['left'] // 60}:{state['left'] % 60:02d}, one phone only.")
             state["left"] -= 1
             win.after(1000, countdown)
 
@@ -597,8 +644,8 @@ class App:
             if not win.winfo_exists():
                 return
             if err:
-                code_lbl.configure(text="—")
-                exp_lbl.configure(text=f"couldn't get a code ({err}); the QR code still works")
+                code_lbl.configure(text="—", fg=MUTED)
+                exp_lbl.configure(text=f"Couldn't get a number ({err}). The square still works.")
                 return
             c = res["code"]
             code_lbl.configure(text=f"{c[:3]} {c[3:]}")
@@ -615,8 +662,9 @@ class App:
         threading.Thread(target=fetch, daemon=True).start()
         win.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
-        y = self.root.winfo_rooty() + 40
+        y = self.root.winfo_rooty() + 60
         win.geometry(f"+{max(0, x)}+{max(0, y)}")
+        self.pair_win = win  # for tests
 
     def unpair_phones(self):
         if not messagebox.askyesno("Unpair all phones", "Disconnect every paired phone or tablet?\n"
@@ -630,7 +678,9 @@ class App:
 
     # ---- LAN remote
     def remote_state(self):
-        return {"clips": [{"id": c["id"], "name": c["name"]} for c in list(self.cfg["clips"])],
+        return {"clips": [{"id": c["id"], "name": c["name"], "color": pad_color(c.get("color", i)),
+                           "dur": round(self.clip_duration(c), 2)}
+                          for i, c in enumerate(list(self.cfg["clips"]))],
                 "playing": sorted(self.engine.playing_ids())}
 
     def apply_remote(self):
@@ -711,7 +761,7 @@ class App:
             if initial and not self.cfg["mic_output"]:
                 self.toggle_settings()
         else:
-            self.set_status(f"Sending to: {self.cfg['mic_output']}")
+            self.set_status(f"Sending to {self.cfg['mic_output']}")
 
     def on_volume(self, save=True):
         for k, v in self.vol_vars.items():
@@ -757,6 +807,7 @@ class App:
                 "name": os.path.splitext(os.path.basename(src))[0],
                 "path": os.path.relpath(dest, APP_DIR),
                 "hotkey": "", "volume": 1.0,
+                "color": len(self.cfg["clips"]) % len(PAD_COLORS),
             })
             if info.duration > LONG_CLIP_SECONDS:
                 long_ids.append(cid)
@@ -780,6 +831,7 @@ class App:
             return
         mon = find_device(self.cfg["monitor_output"], "output") if self.cfg["monitor_enabled"] else None
         dlg = TrimDialog(self.root, c["name"], source, selection=c.get("trim"),
+                         color=pad_color(c.get("color", 0)),
                          fades=c.get("fades", (5, 30)), preview_device=mon,
                          preview_settings=_wasapi_settings(),
                          on_save=lambda d, sel, fades: self._save_trim(cid, source, d, sel, fades))
@@ -801,6 +853,7 @@ class App:
         except Exception as ex:
             messagebox.showerror("Trim", f"Couldn't save the trimmed clip: {ex}")
             return
+        self.durs.pop(out, None)
         c["source"] = os.path.relpath(source, APP_DIR)
         c["path"] = os.path.relpath(out, APP_DIR)
         c["trim"] = [round(sel[0], 4), round(sel[1], 4)]
@@ -837,76 +890,129 @@ class App:
         except Exception as ex:
             self.root.after(0, self.set_status, f"⚠ Couldn't play {c['name']}: {ex}")
 
+    def clip_duration(self, c):
+        p = self.abs(c["path"])
+        if p not in self.durs:
+            try:
+                self.durs[p] = sf.info(p).duration
+            except Exception:
+                self.durs[p] = 0.0
+        return self.durs[p]
+
     def render_clips(self):
         for w in self.grid.winfo_children():
             w.destroy()
         self.tiles = {}
-        for i in range(self.COLS):
-            self.grid.columnconfigure(i, weight=1, uniform="col")
+        for i in range(8):
+            self.grid.columnconfigure(i, weight=1 if i < self.COLS else 0, uniform="col" if i < self.COLS else "")
         clips = self.cfg["clips"]
         if not clips:
-            tk.Label(self.grid, text="No sounds yet — click “+ Add sounds”.\n"
-                     "Right-click a sound to trim it, rename it, set a hotkey, or change its volume.",
-                     bg=BG, fg=MUTED, font=("Segoe UI", 11), justify="center").grid(
-                row=0, column=0, columnspan=self.COLS, pady=80)
+            empty = tk.Frame(self.grid, bg=BG)
+            empty.grid(row=0, column=0, columnspan=self.COLS, sticky="w", padx=6, pady=40)
+            tk.Label(empty, text="No sounds yet", bg=BG, fg=FG, font=font(15, "semibold")).pack(anchor="w")
+            tk.Label(empty, text="Add a few clips and each one becomes a pad. Right-click a pad to trim it, "
+                                 "give it a hotkey or change its color.",
+                     bg=BG, fg=MUTED, font=font(10), wraplength=460, justify="left").pack(anchor="w", pady=(4, 0))
         for n, c in enumerate(clips):
-            tile = tk.Frame(self.grid, bg=TILE, cursor="hand2", height=86)
-            tile.grid(row=n // self.COLS, column=n % self.COLS, sticky="nsew", padx=5, pady=5)
-            tile.grid_propagate(False)
-            tile.pack_propagate(False)
-            name = tk.Label(tile, text=c["name"], bg=TILE, fg=FG, font=("Segoe UI Semibold", 11),
-                            wraplength=150, justify="center")
-            name.pack(expand=True, fill="both", padx=8, pady=(8, 0))
-            hk = tk.Label(tile, text=c["hotkey"] or " ", bg=TILE, fg=MUTED, font=("Segoe UI", 9))
-            hk.pack(pady=(0, 6))
-            for w in (tile, name, hk):
-                w.bind("<Button-1>", lambda e, cid=c["id"]: self.play(cid))
-                w.bind("<Button-3>", lambda e, cid=c["id"]: self.clip_menu(e, cid))
-                w.bind("<Enter>", lambda e, cid=c["id"]: self._hover(cid, True))
-                w.bind("<Leave>", lambda e, cid=c["id"]: self._hover(cid, False))
-            self.tiles[c["id"]] = {"widgets": (tile, name, hk), "hover": False, "playing": False}
-        self.stop_hk_btn.configure(text=f"Stop hotkey: {self.cfg['stop_hotkey'] or 'none'}")
+            c.setdefault("color", n % len(PAD_COLORS))
+            cv = tk.Canvas(self.grid, height=PAD_H, bg=BG, highlightthickness=0, cursor="hand2", takefocus=1)
+            cv.grid(row=n // self.COLS, column=n % self.COLS, sticky="nsew", padx=6, pady=6)
+            cid = c["id"]
+            self.tiles[cid] = {"cv": cv, "clip": c, "hover": False, "playing": False, "progress": 0.0}
+            cv.bind("<Configure>", lambda e, cid=cid: self._draw_pad(cid))
+            cv.bind("<Button-1>", lambda e, cid=cid: self.play(cid))
+            cv.bind("<Button-3>", lambda e, cid=cid: self.clip_menu(e, cid))
+            cv.bind("<Enter>", lambda e, cid=cid: self._hover(cid, True))
+            cv.bind("<Leave>", lambda e, cid=cid: self._hover(cid, False))
+            cv.bind("<Return>", lambda e, cid=cid: self.play(cid))
+            cv.bind("<space>", lambda e, cid=cid: self.play(cid))
+            cv.bind("<FocusIn>", lambda e, cid=cid: self._draw_pad(cid))
+            cv.bind("<FocusOut>", lambda e, cid=cid: self._draw_pad(cid))
+        hk = self.cfg["stop_hotkey"]
+        self.stop_hk_btn.configure(text=f"Stop key: {hk}" if hk else "Set a stop key")
 
-    def _paint(self, cid):
+    def _draw_pad(self, cid):
         t = self.tiles.get(cid)
         if not t:
             return
-        color = TILE_PLAYING if t["playing"] else (TILE_HOVER if t["hover"] else TILE)
-        for w in t["widgets"]:
-            w.configure(bg=color)
+        cv, c = t["cv"], t["clip"]
+        w, h = cv.winfo_width(), cv.winfo_height()
+        if w < 20:
+            return
+        col = pad_color(c.get("color", 0))
+        lit = t["playing"]
+        fill = col if lit else (pad_hover(col) if t["hover"] else unlit(col))
+        text = INK if lit else FG
+        sub = mix(col, INK, 0.62) if lit else mix(MUTED, col, 0.35)
+        cv.delete("all")
+        if cv == self.root.focus_get():
+            round_rect(cv, 0, 0, w, h, 14, fill="", outline=AMBER, width=2)
+        round_rect(cv, 3, 3, w - 3, h - 3, 11, fill=fill, outline="")
+        if not lit:  # full-colour lip so the colour still reads when the pad is dark
+            cv.create_line(14, 4.5, w - 14, 4.5, fill=col, width=3, capstyle="round")
+        name = c["name"] if len(c["name"]) <= 48 else c["name"][:46] + "…"
+        cv.create_text(15, 13, anchor="nw", text=name, fill=text, font=font(12, "pad"), width=w - 30)
+        cv.create_text(15, h - 12, anchor="sw", text=c.get("hotkey") or "", fill=sub, font=font(9, "cond"))
+        d = self.clip_duration(c)
+        if d:
+            label = f"{d:.1f} s" if d < 10 else f"{int(d // 60)}:{int(d % 60):02d}"
+            cv.create_text(w - 15, h - 12, anchor="se", text=label, fill=sub, font=font(9, "cond"))
+        if lit:
+            x1 = 6 + (w - 12) * min(1.0, t["progress"])
+            cv.create_rectangle(6, h - 7, w - 6, h - 5, fill=mix(col, INK, 0.25), outline="")
+            cv.create_rectangle(6, h - 7, x1, h - 5, fill=INK, outline="")
 
     def _hover(self, cid, on):
         if cid in self.tiles:
             self.tiles[cid]["hover"] = on
-            self._paint(cid)
+            self._draw_pad(cid)
 
     def _tick(self):
-        playing = self.engine.playing_ids()
+        prog = self.engine.progress()
         for cid, t in self.tiles.items():
-            p = cid in playing
-            if p != t["playing"]:
-                t["playing"] = p
-                self._paint(cid)
-        self.root.after(80, self._tick)
+            p = prog.get(cid)
+            playing = p is not None
+            if playing != t["playing"] or (playing and abs(p - t["progress"]) > 0.004):
+                t["playing"], t["progress"] = playing, (p or 0.0)
+                self._draw_pad(cid)
+        self.root.after(40, self._tick)
 
     def clip_menu(self, event, cid):
-        m = tk.Menu(self.root, tearoff=0, bg=PANEL, fg=FG, activebackground=TILE_HOVER, activeforeground=FG)
+        style = dict(tearoff=0, bg=PANEL, fg=FG, activebackground=EDGE, activeforeground=FG,
+                     selectcolor=AMBER, font=font(10), bd=0)
+        m = tk.Menu(self.root, **style)
+        c = self.clip(cid)
         m.add_command(label="Play", command=lambda: self.play(cid))
         m.add_command(label="Stop", command=lambda: self.engine.stop(cid))
         m.add_separator()
-        m.add_command(label="Rename…", command=lambda: self.rename(cid))
         m.add_command(label="Trim…", command=lambda: self.trim(cid))
-        if self.clip(cid).get("source"):
-            m.add_command(label="Undo trim (use full recording)", command=lambda: self.untrim(cid))
-        m.add_command(label="Set hotkey…", command=lambda: self.set_hotkey(cid))
-        m.add_command(label="Clear hotkey", command=lambda: self._assign_hotkey(cid, ""))
+        if c.get("source"):
+            m.add_command(label="Undo trim", command=lambda: self.untrim(cid))
+        m.add_command(label="Rename…", command=lambda: self.rename(cid))
+        colors = tk.Menu(m, **style)
+        self._color_var = tk.IntVar(value=int(c.get("color", 0)) % len(PAD_COLORS))
+        for i, (label, _) in enumerate(PAD_COLORS):
+            colors.add_radiobutton(label=label, variable=self._color_var, value=i,
+                                   command=lambda i=i: self.set_color(cid, i))
+        m.add_cascade(label="Color", menu=colors)
         m.add_command(label="Volume…", command=lambda: self.set_volume(cid))
+        m.add_separator()
+        m.add_command(label="Set hotkey…", command=lambda: self.set_hotkey(cid))
+        if c.get("hotkey"):
+            m.add_command(label="Clear hotkey", command=lambda: self._assign_hotkey(cid, ""))
         m.add_separator()
         m.add_command(label="Move left", command=lambda: self.move(cid, -1))
         m.add_command(label="Move right", command=lambda: self.move(cid, 1))
         m.add_separator()
         m.add_command(label="Remove", command=lambda: self.remove(cid))
         m.tk_popup(event.x_root, event.y_root)
+
+    def set_color(self, cid, i):
+        c = self.clip(cid)
+        if c:
+            c["color"] = i
+            self.save_config()
+            self._draw_pad(cid)
 
     def rename(self, cid):
         c = self.clip(cid)
@@ -958,8 +1064,11 @@ class App:
         win.title(title)
         win.transient(self.root)
         win.resizable(False, False)
-        tk.Label(win, text="Press the key combination…\n(Esc to cancel)", bg=PANEL, fg=FG,
-                 font=("Segoe UI", 11), padx=30, pady=24).pack()
+        box = tk.Frame(win, bg=PANEL, padx=32, pady=24)
+        box.pack()
+        tk.Label(box, text="Press the keys you want", bg=PANEL, fg=FG, font=font(14, "semibold")).pack(anchor="w")
+        tk.Label(box, text="Combinations like Ctrl+Shift+1 work. Press Esc to cancel.", bg=PANEL, fg=MUTED,
+                 font=font(10)).pack(anchor="w", pady=(4, 0))
         win.update_idletasks()
         x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_height()) // 3

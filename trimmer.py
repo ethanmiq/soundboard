@@ -13,9 +13,10 @@ import soundfile as sf
 import tkinter as tk
 from tkinter import ttk
 
-BG, PANEL, FG, MUTED = "#16181d", "#1f2229", "#e8e8ea", "#8a8f99"
-WAVE_OFF, WAVE_ON, SEL_BG, ACCENT = "#4a505c", "#4caf7d", "#20262b", "#4caf7d"
-HANDLE, PLAYHEAD = "#e8e8ea", "#f0c05a"
+from theme import AMBER, BONE, CHASSIS, DUST, EDGE, PANEL, WELL, font, mix
+
+BG, FG, MUTED = CHASSIS, BONE, DUST
+WAVE_OFF, HANDLE, PLAYHEAD = mix(WELL, DUST, 0.45), BONE, AMBER
 GRAB_PX = 8
 MIN_SEL = 0.02  # seconds
 
@@ -48,9 +49,11 @@ def apply_fades(seg, sr, fade_in_ms, fade_out_ms):
 
 
 class TrimDialog:
-    def __init__(self, root, title, source, selection=None, fades=(5, 30),
+    def __init__(self, root, title, source, selection=None, fades=(5, 30), color=AMBER,
                  preview_device=None, preview_settings=None, on_save=None):
         self.root, self.source = root, source
+        self.wave_on = color
+        self.sel_bg = mix(WELL, color, 0.14)
         self.preview_device, self.preview_settings = preview_device, preview_settings
         self.on_save = on_save
         self.init_sel, self.init_fades = selection, fades
@@ -80,48 +83,52 @@ class TrimDialog:
     def _build(self):
         w = self.win
         top = tk.Frame(w, bg=BG)
-        top.pack(fill="x", padx=14, pady=(12, 4))
-        tk.Label(top, text="Drag across the waveform to pick the part you want. Drag the white handles to fine-tune. "
-                           "Scroll to zoom. Space plays the selection.",
-                 bg=BG, fg=MUTED, font=("Segoe UI", 9), anchor="w", justify="left").pack(side="left")
+        top.pack(fill="x", padx=20, pady=(16, 8))
+        tk.Label(top, text=self.win.title().replace("Trim — ", ""), bg=BG, fg=FG,
+                 font=font(16, "semibold")).pack(anchor="w")
+        tk.Label(top, text="Drag across the waveform to choose the part you want, then drag the handles to "
+                           "fine-tune. Scroll to zoom. Space plays the selection.",
+                 bg=BG, fg=MUTED, font=font(10), anchor="w", justify="left").pack(anchor="w", pady=(2, 0))
 
-        self.cv = tk.Canvas(w, bg=BG, height=190, highlightthickness=0, cursor="crosshair")
-        self.cv.pack(fill="both", expand=True, padx=14, pady=(4, 0))
+        self.cv = tk.Canvas(w, bg=WELL, height=190, highlightthickness=0, cursor="crosshair")
+        self.cv.pack(fill="both", expand=True, padx=20, pady=(4, 0))
+        self.ruler = tk.Canvas(w, bg=BG, height=20, highlightthickness=0)
+        self.ruler.pack(fill="x", padx=20)
+        self.ruler.bind("<Configure>", lambda e: self.data is not None and self._draw_ruler())
         self.hbar = ttk.Scrollbar(w, orient="horizontal", command=self._scroll)
-        self.hbar.pack(fill="x", padx=14)
-        self.ruler = tk.Canvas(w, bg=BG, height=18, highlightthickness=0)
-        self.ruler.pack(fill="x", padx=14)
+        self.hbar.pack(fill="x", padx=20, pady=(2, 0))
 
-        row = tk.Frame(w, bg=PANEL, padx=12, pady=10)
-        row.pack(fill="x", padx=14, pady=(8, 0))
+        row = tk.Frame(w, bg=PANEL, padx=14, pady=10)
+        row.pack(fill="x", padx=20, pady=(10, 0))
         self.start_var, self.end_var = tk.StringVar(), tk.StringVar()
         self.len_var = tk.StringVar(value="")
         for label, var, which in (("Start", self.start_var, 0), ("End", self.end_var, 1)):
-            tk.Label(row, text=label, bg=PANEL, fg=FG, font=("Segoe UI", 10)).pack(side="left")
+            tk.Label(row, text=label, bg=PANEL, fg=FG, font=font(10)).pack(side="left")
             e = ttk.Entry(row, textvariable=var, width=10)
             e.pack(side="left", padx=(6, 16))
             e.bind("<Return>", lambda ev, i=which: self._entry_done(i))
             e.bind("<FocusOut>", lambda ev, i=which: self._entry_done(i))
-        tk.Label(row, textvariable=self.len_var, bg=PANEL, fg=MUTED, font=("Segoe UI", 10)).pack(side="left")
+        tk.Label(row, textvariable=self.len_var, bg=PANEL, fg=MUTED, font=font(10)).pack(side="left", padx=(6, 0))
 
         self.fi_var = tk.IntVar(value=int(self.init_fades[0]))
         self.fo_var = tk.IntVar(value=int(self.init_fades[1]))
         tk.Label(row, text="ms", bg=PANEL, fg=MUTED).pack(side="right")
         ttk.Spinbox(row, from_=0, to=5000, increment=10, width=6, textvariable=self.fo_var).pack(side="right", padx=4)
-        tk.Label(row, text="Fade out", bg=PANEL, fg=FG, font=("Segoe UI", 10)).pack(side="right", padx=(12, 0))
+        tk.Label(row, text="Fade out", bg=PANEL, fg=FG, font=font(10)).pack(side="right", padx=(12, 0))
         tk.Label(row, text="ms", bg=PANEL, fg=MUTED).pack(side="right")
         ttk.Spinbox(row, from_=0, to=5000, increment=10, width=6, textvariable=self.fi_var).pack(side="right", padx=4)
-        tk.Label(row, text="Fade in", bg=PANEL, fg=FG, font=("Segoe UI", 10)).pack(side="right")
+        tk.Label(row, text="Fade in", bg=PANEL, fg=FG, font=font(10)).pack(side="right")
 
         bot = tk.Frame(w, bg=BG)
-        bot.pack(fill="x", padx=14, pady=12)
+        bot.pack(fill="x", padx=20, pady=14)
         self.play_btn = ttk.Button(bot, text="▶ Play selection", command=self.toggle_play)
         self.play_btn.pack(side="left")
-        ttk.Button(bot, text="Zoom to selection", command=self.zoom_selection).pack(side="left", padx=(8, 0))
-        ttk.Button(bot, text="Show all", command=self.zoom_all).pack(side="left", padx=8)
-        ttk.Button(bot, text="Select all", command=self.select_all).pack(side="left")
-        ttk.Button(bot, text="Save clip", style="Accent.TButton", command=self.save).pack(side="right")
-        ttk.Button(bot, text="Cancel", command=self.close).pack(side="right", padx=8)
+        ttk.Button(bot, text="Zoom to selection", style="Quiet.TButton", command=self.zoom_selection).pack(
+            side="left", padx=(8, 0))
+        ttk.Button(bot, text="Show all", style="Quiet.TButton", command=self.zoom_all).pack(side="left")
+        ttk.Button(bot, text="Select all", style="Quiet.TButton", command=self.select_all).pack(side="left")
+        ttk.Button(bot, text="Save clip", style="Primary.TButton", command=self.save).pack(side="right")
+        ttk.Button(bot, text="Cancel", style="Quiet.TButton", command=self.close).pack(side="right", padx=8)
 
         self.cv.bind("<Configure>", lambda e: self.redraw(full=True))
         self.cv.bind("<ButtonPress-1>", self._press)
@@ -148,7 +155,7 @@ class TrimDialog:
             return
         if err is not None or data is None or not len(data):
             self.cv.delete("all")
-            self.cv.create_text(20, 20, anchor="nw", fill="#e57373", font=("Segoe UI", 11),
+            self.cv.create_text(20, 20, anchor="nw", fill="#e57373", font=font(11),
                                 text=f"Couldn't read this file: {err or 'it has no audio'}")
             return
         self.data, self.sr = data, sr
@@ -182,7 +189,7 @@ class TrimDialog:
             if full:
                 self.cv.delete("all")
                 self.cv.create_text(self.W() / 2, self.H() / 2, text="Loading audio…", fill=MUTED,
-                                    font=("Segoe UI", 11))
+                                    font=font(11))
             return
         if full:
             self._compute_columns()
@@ -193,22 +200,22 @@ class TrimDialog:
         W, H = self.W(), self.H()
         mid = H / 2
         xs, xe = self.t2x(self.sel[0]), self.t2x(self.sel[1])
-        self.cv.create_rectangle(xs, 0, xe, H, fill=SEL_BG, outline="")
-        self.cv.create_line(0, mid, W, mid, fill="#2a2e37")
+        self.cv.create_rectangle(xs, 0, xe, H, fill=self.sel_bg, outline="")
+        self.cv.create_line(0, mid, W, mid, fill=mix(WELL, DUST, 0.15))
         x, mn, mx = self.cols
         scale = (H / 2 - 6) / 32768.0
         self._poly(x, mn, mx, mid, scale, WAVE_OFF)
         inside = (x >= xs) & (x <= xe)
         if inside.any():
-            self._poly(x[inside], mn[inside], mx[inside], mid, scale, WAVE_ON)
+            self._poly(x[inside], mn[inside], mx[inside], mid, scale, self.wave_on)
         for hx in (xs, xe):
             self.cv.create_line(hx, 0, hx, H, fill=HANDLE, width=2)
-            self.cv.create_rectangle(hx - 5, 0, hx + 5, 14, fill=HANDLE, outline="")
-            self.cv.create_rectangle(hx - 5, H - 14, hx + 5, H, fill=HANDLE, outline="")
+            self.cv.create_rectangle(hx - 5, 0, hx + 5, 16, fill=HANDLE, outline="")
+            self.cv.create_rectangle(hx - 5, H - 16, hx + 5, H, fill=HANDLE, outline="")
         self._draw_playhead()
         self.start_var.set(fmt(self.sel[0]))
         self.end_var.set(fmt(self.sel[1]))
-        self.len_var.set(f"Length {self.sel[1] - self.sel[0]:.2f} s  of  {fmt(self.dur)}")
+        self.len_var.set(f"{self.sel[1] - self.sel[0]:.2f} s selected of {fmt(self.dur)}")
 
     def _poly(self, x, mn, mx, mid, scale, color):
         if len(x) == 0:
@@ -251,7 +258,7 @@ class TrimDialog:
             x = (t - v0) / span * W
             r.create_line(x, 0, x, 5, fill=MUTED)
             label = fmt(t) if step < 1 else f"{int(t // 60)}:{int(t % 60):02d}"
-            r.create_text(x + 3, 5, anchor="nw", text=label, fill=MUTED, font=("Segoe UI", 8))
+            r.create_text(x + 3, 5, anchor="nw", text=label, fill=MUTED, font=font(8))
             t += step
 
     def _draw_playhead(self):
