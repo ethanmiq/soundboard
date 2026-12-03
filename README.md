@@ -2,7 +2,7 @@
 
 A small Windows soundboard that plays audio clips **through your microphone** (Discord, games, Teams, etc.) while you hear them too. A phone or tablet can control it like an app: pair it once with a QR code or a 6-digit code, with no port forwarding and no IP addresses. It works on Wi-Fi or cellular.
 
-- Plays WAV, MP3, OGG, FLAC and OPUS. Clips are resampled automatically to match the output device.
+- Plays WAV, MP3, OGG, FLAC, OPUS and M4A, and pulls the sound out of videos (MP4, MOV, MKV, WebM, AVI and more). Clips are resampled automatically to match the output device.
 - Global hotkeys per clip, plus a "stop all" hotkey.
 - Separate volumes for what goes to the mic and what you hear, plus per-clip volume.
 - Optional mic passthrough for virtual-cable setups.
@@ -21,7 +21,7 @@ Double-click `Soundboard.vbs` to launch the app without a console window. You ca
 
 ## Getting audio into your mic
 
-Clips are played into an output device that feeds a microphone input. Choose it in **Settings → Send to mic via**.
+Clips are played into an output device that feeds a microphone input. Choose it in **Settings â†’ Send to mic via**.
 
 | Setup | "Send to mic via" | Mic passthrough | Input to pick in Discord/games |
 |---|---|---|---|
@@ -32,15 +32,15 @@ The app auto-selects either of these on first run if it finds one. **Monitor on*
 
 ## Using it
 
-- **+ Add sounds** copies files into `sounds/`.
+- **Add sounds** copies audio files into `sounds/`. If you pick a video, its sound is extracted in the background, with progress shown at the bottom of the window, and saved as a FLAC file. Video support uses PyAV, which bundles FFmpeg, so there's nothing extra to install.
 - **Left-click** a tile to play it. Clicking it again restarts it.
-- **Trim:** files longer than 15 seconds open in the trimmer as soon as you add them. Any clip can be trimmed later with **right-click → Trim…**. In the trimmer:
+- **Trim:** files longer than 15 seconds open in the trimmer as soon as you add them. Any clip can be trimmed later with **right-click â†’ Trimâ€¦**. In the trimmer:
   - Drag across the waveform to select, drag the white handles to adjust, or type exact start and end times.
   - Scroll to zoom, and press **Space** to preview. The preview plays on your monitor device, not your mic.
   - Set fade-in and fade-out to avoid clicks.
 
   Saving writes just the selection to `sounds/trimmed/` and keeps the original, so you can re-trim later or use **Undo trim**.
-- **Right-click** a tile to rename it, set or clear a global hotkey, change its volume (0–200%), reorder it, or remove it.
+- **Right-click** a tile to rename it, set or clear a global hotkey, change its volume (0â€“200%), reorder it, or remove it.
 - **Stop hotkey** sets a global key that stops everything.
 
 Global hotkeys don't fire while an app running as administrator has focus, unless the soundboard is also run as administrator.
@@ -49,16 +49,16 @@ Settings and the clip list are saved in `config.json`. That file is git-ignored 
 
 ## Phone remote
 
-1. Click **📱 Pair a phone** in the app.
+1. Click **ðŸ“± Pair a phone** in the app.
 2. On the phone, either scan the QR code with the camera, or open the relay address shown and type the 6-digit code.
-3. Tap **Share → Add to Home Screen** for a full-screen button pad.
+3. Tap **Share â†’ Add to Home Screen** for a full-screen button pad.
 
 Tiles turn green while a clip plays. New clips appear on the phone right away. **Unpair all phones** (in the pair window) disconnects every device.
 
 ### How it works
 
 ```
- phone ──wss──▶  Cloudflare Worker + Durable Object  ◀──wss── PC app
+ phone â”€â”€wssâ”€â”€â–¶  Cloudflare Worker + Durable Object  â—€â”€â”€wssâ”€â”€ PC app
 ```
 
 The PC and the phone both open outbound WebSockets to a per-PC Durable Object, so nothing on your network has to accept incoming connections. Security works like this:

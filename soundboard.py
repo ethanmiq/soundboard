@@ -27,6 +27,7 @@ except Exception:  # pragma: no cover
 from remote import RemoteServer
 from relay_client import RelayClient
 from trimmer import TrimDialog
+import media
 from theme import (AMBER, BONE, CHASSIS, CORAL, DUST, EDGE, INK, PAD_COLORS, WELL, font, hover as pad_hover,
                    mix, pad_color, round_rect, style_ttk, unlit)
 import theme
@@ -347,6 +348,8 @@ class App:
         self.engine = Engine()
         self.tiles = {}
         self.durs = {}
+        self.extracting = False
+        self.extract_queue = []
         self.capturing = False
         self.remote = None
         self.relay = None
@@ -780,45 +783,109 @@ class App:
 
     # ---- clips
     def add_sounds(self):
-        paths = filedialog.askopenfilenames(
-            title="Add sounds", filetypes=[("Audio", " ".join("*" + x for x in AUDIO_EXTS)), ("All files", "*.*")])
+        audio = " ".join("*" + x for x in AUDIO_EXTS + media.EXTRA_AUDIO_EXTS)
+        video = " ".join("*" + x for x in media.VIDEO_EXTS)
+        types = [("Audio and video", audio + " " + video), ("Audio", audio), ("Video", video), ("All files", "*.*")]
+        paths = filedialog.askopenfilenames(title="Add sounds or videos", filetypes=types)
         if not paths:
             return
         os.makedirs(SOUNDS_DIR, exist_ok=True)
-        added, long_ids = 0, []
+        added, long_ids, videos = 0, [], []
         for src in paths:
-            try:
-                info = sf.info(src)
-            except Exception:
-                messagebox.showerror("Unsupported file", f"Can't read {os.path.basename(src)}.\n"
-                                     "Use WAV, MP3, OGG, FLAC or OPUS.")
+            if media.needs_extract(src):
+                if media.available():
+                    videos.append(src)
+                else:
+                    messagebox.showerror("Can't read this file", f"{os.path.basename(src)} isn't an audio file "
+                                         "this app can open. Use WAV, MP3, OGG, FLAC or OPUS.")
                 continue
-            dest = os.path.join(SOUNDS_DIR, os.path.basename(src))
+            info = sf.info(src)
+            dest = self._unique_dest(os.path.basename(src))
             if os.path.abspath(src) != os.path.abspath(dest):
-                base, ext = os.path.splitext(dest)
-                i = 1
-                while os.path.exists(dest):
-                    dest = f"{base} ({i}){ext}"
-                    i += 1
                 shutil.copy2(src, dest)
-            cid = uuid.uuid4().hex[:8]
-            self.cfg["clips"].append({
-                "id": cid,
-                "name": os.path.splitext(os.path.basename(src))[0],
-                "path": os.path.relpath(dest, APP_DIR),
-                "hotkey": "", "volume": 1.0,
-                "color": len(self.cfg["clips"]) % len(PAD_COLORS),
-            })
+            cid = self._add_clip(os.path.splitext(os.path.basename(src))[0], dest)
             if info.duration > LONG_CLIP_SECONDS:
                 long_ids.append(cid)
             added += 1
-        self.save_config()
-        self.render_clips()
-        self.set_status(f"Added {added} sound(s).")
+        if added:
+            self.save_config()
+            self.render_clips()
+            self.set_status(f"Added {added} sound{'s' if added != 1 else ''}.")
         for cid in long_ids:  # one at a time; each waits for its window to close
             self.trim(cid, wait=True)
         threading.Thread(target=self.engine.preload,
                          args=([self.abs(c["path"]) for c in self.cfg["clips"]],), daemon=True).start()
+        if videos:
+            self.extract_queue.extend(videos)
+            if not self.extracting:
+                self._next_extract()
+
+    def _unique_dest(self, filename):
+        dest = os.path.join(SOUNDS_DIR, filename)
+        base, ext = os.path.splitext(dest)
+        i = 1
+        while os.path.exists(dest):
+            dest = f"{base} ({i}){ext}"
+            i += 1
+        return dest
+
+    def _add_clip(self, name, dest):
+        cid = uuid.uuid4().hex[:8]
+        self.cfg["clips"].append({
+            "id": cid, "name": name, "path": os.path.relpath(dest, APP_DIR),
+            "hotkey": "", "volume": 1.0, "color": len(self.cfg["clips"]) % len(PAD_COLORS),
+        })
+        return cid
+
+    # ---- sound from video
+    def _next_extract(self):
+        if not self.extract_queue:
+            self.extracting = False
+            self.status.configure(foreground=MUTED)
+            return
+        self.extracting = True
+        src = self.extract_queue.pop(0)
+        name = os.path.splitext(os.path.basename(src))[0]
+        dest = self._unique_dest(name + ".flac")
+        self.status.configure(foreground=AMBER)
+        self.set_status(f"Getting the sound from {os.path.basename(src)}…")
+        self.root.configure(cursor="watch")
+
+        def progress(f):
+            self.root.after(0, self.set_status, f"Getting the sound from {os.path.basename(src)}… {int(f * 100)}%")
+
+        def work():
+            try:
+                dur = media.extract_audio(src, dest, progress=progress)
+                self.root.after(0, self._extract_done, src, name, dest, dur, None)
+            except Exception as ex:
+                try:
+                    if os.path.exists(dest):
+                        os.remove(dest)
+                except OSError:
+                    pass
+                self.root.after(0, self._extract_done, src, name, dest, 0, ex)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _extract_done(self, src, name, dest, dur, err):
+        self.root.configure(cursor="")
+        self.status.configure(foreground=MUTED)
+        if err is not None:
+            why = str(err) if isinstance(err, media.NoAudio) else f"It couldn't be read ({err})."
+            self.set_status(f"⚠ No sound added from {os.path.basename(src)}.")
+            messagebox.showerror("Couldn't get the sound", f"{os.path.basename(src)}: {why}")
+            self._next_extract()
+            return
+        cid = self._add_clip(name, dest)
+        self.save_config()
+        self.render_clips()
+        self.set_status(f"Added the sound from {os.path.basename(src)} ({dur:.1f} s).")
+        if dur > LONG_CLIP_SECONDS:
+            self.trim(cid, wait=True)
+        threading.Thread(target=self.engine.preload, args=([self.abs(self.clip(cid)["path"])]
+                                                           if self.clip(cid) else [],), daemon=True).start()
+        self._next_extract()
 
     # ---- trimming
     def trim(self, cid, wait=False):
@@ -910,8 +977,8 @@ class App:
             empty = tk.Frame(self.grid, bg=BG)
             empty.grid(row=0, column=0, columnspan=self.COLS, sticky="w", padx=6, pady=40)
             tk.Label(empty, text="No sounds yet", bg=BG, fg=FG, font=font(15, "semibold")).pack(anchor="w")
-            tk.Label(empty, text="Add a few clips and each one becomes a pad. Right-click a pad to trim it, "
-                                 "give it a hotkey or change its color.",
+            tk.Label(empty, text="Add audio clips or videos and each one becomes a pad. Right-click a pad "
+                                 "to trim it, give it a hotkey or change its color.",
                      bg=BG, fg=MUTED, font=font(10), wraplength=460, justify="left").pack(anchor="w", pady=(4, 0))
         for n, c in enumerate(clips):
             c.setdefault("color", n % len(PAD_COLORS))
