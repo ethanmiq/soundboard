@@ -10,23 +10,25 @@ A small Windows soundboard that plays audio clips **through your microphone** (D
 
 ## Install (for friends)
 
-You don't need Python for this.
+You don't need Python for this. Download it from **https://downloads.ethmai.com**.
 
-1. Unzip `Soundboard-windows.zip` anywhere, for example into `Documents`, and open `Soundboard\Soundboard.exe`. Keep the whole folder together.
+1. Unzip the download anywhere, for example into `Documents`, and open `Soundboard\Soundboard.exe`. Keep the whole folder together.
 2. Windows may show **Windows protected your PC** because the app isn't code-signed. Click **More info → Run anyway**.
 3. Say yes to adding Soundboard to your desktop and Start menu.
 4. If you don't have SteelSeries Sonar, the app walks you through installing the free [VB-Audio Virtual Cable](https://vb-audio.com/Cable/). Then pick **CABLE Output** as your mic in Discord or your game.
 5. Click **Add sounds** to make your own board, and **Pair a phone** to control it from your phone.
 
-Your settings and sounds are kept in `%APPDATA%\Soundboard`, so updating means replacing the folder; your board stays. **Settings → Open sounds folder** opens it.
+When a new version is out, an **Update to x.y.z** button appears at the top of the app. It downloads the new version, checks it against the published SHA-256, swaps the files and reopens. Your settings and sounds are kept in `%APPDATA%\Soundboard`, so updates never touch them. **Settings → Open sounds folder** opens it.
 
-## Build the shareable app
+## Build and publish a release
+
+`.\build.ps1` just builds `dist\Soundboard\` and `dist\Soundboard-windows.zip` (about 50 MB). To release, bump `VERSION` at the top of `soundboard.py`, then:
 
 ```powershell
-.\build.ps1
+.\publish.ps1 -Notes "What changed|Another change"
 ```
 
-This writes `dist\Soundboard\` and `dist\Soundboard-windows.zip` (about 50 MB). Everyone who uses the build shares the relay at soundboard.ethmai.com, and each PC gets its own private board on it.
+This builds, uploads `Soundboard-<version>-windows.zip` to the `ethmai-downloads` R2 bucket, then uploads `soundboard/latest.json` (version, size, SHA-256, notes), which the download page and every installed copy read. The site itself is in the separate `downloads` repo. Everyone who uses the build shares the relay at soundboard.ethmai.com, and each PC gets its own private board on it.
 
 ## Install from source
 
@@ -110,3 +112,4 @@ Off by default. If it's enabled in **Settings**, the app also serves the same to
 - `relay_client.py` connects the app to the relay.
 - `relay/` holds the Cloudflare Worker: relay, pairing, and the phone page.
 - `remote.py` contains the optional LAN remote.
+- `updater.py` checks downloads.ethmai.com for new versions and installs them.

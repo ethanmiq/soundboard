@@ -31,6 +31,7 @@ from remote import RemoteServer
 from relay_client import RelayClient
 from trimmer import TrimDialog
 import media
+import updater
 from theme import (AMBER, BONE, CHASSIS, CORAL, DUST, EDGE, INK, PAD_COLORS, WELL, font, hover as pad_hover,
                    mix, pad_color, round_rect, style_ttk, unlit)
 import theme
@@ -40,6 +41,7 @@ try:
 except Exception:  # pragma: no cover
     qrcode = None
 
+VERSION = "1.0.0"
 FROZEN = getattr(sys, "frozen", False)  # running as the packaged Soundboard.exe
 # bundled read-only files (icon) live next to the code; settings and sounds live in a
 # per-user folder when packaged, so every person who installs it has their own board
@@ -71,6 +73,7 @@ DEFAULT_CONFIG = {
     "stop_hotkey": "",
     "relay_enabled": True,     # phone remote through the cloud relay (no ports / IPs)
     "relay_url": "https://soundboard.ethmai.com",
+    "check_updates": True,
     "relay_device": "",        # generated on first run
     "relay_secret": "",        # proves this PC owns relay_device; never shown
     "relay_phone_key": "",     # handed to phones when they pair
@@ -386,6 +389,8 @@ class App:
         self.apply_relay()
         self._tick()
         root.after(400, self.first_run_prompts)
+        if FROZEN and self.cfg.get("check_updates", True):
+            root.after(3000, self.check_updates)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
 
     # ---- config
@@ -430,6 +435,9 @@ class App:
         self.settings_btn = ttk.Button(head, text="Settings", style="Quiet.TButton", command=self.toggle_settings)
         self.settings_btn.pack(side="right")
         ttk.Button(head, text="Pair a phone", command=self.pair_dialog).pack(side="right", padx=(0, 6))
+        self.update_btn = ttk.Button(head, style="Primary.TButton", command=self.start_update)
+        self.update_info = None
+        self.updating = False
         self.relay_lbl = tk.Label(head, text="", bg=BG, fg=MUTED, font=font(9))
         self.relay_lbl.pack(side="right", padx=(0, 12))
 
@@ -548,7 +556,22 @@ class App:
                                 style="Panel.TCheckbutton", command=self.on_volume))
         hint("When off, starting a sound stops the others.")
 
-        row("", ttk.Button(f, text="Open sounds folder", command=self.open_sounds_folder))
+        btns = tk.Frame(f, bg=PANEL)
+        ttk.Button(btns, text="Open sounds folder", command=self.open_sounds_folder).pack(side="left")
+        row("", btns)
+
+        head("Updates")
+        self.upd_auto = tk.BooleanVar(value=self.cfg.get("check_updates", True))
+        btns = tk.Frame(f, bg=PANEL)
+        self.check_btn = ttk.Button(btns, text="Check for updates", command=lambda: self.check_updates(manual=True))
+        self.check_btn.pack(side="left")
+        ttk.Checkbutton(btns, text="Check when Soundboard opens", variable=self.upd_auto, style="Panel.TCheckbutton",
+                        command=self.on_update_toggle).pack(side="left", padx=12)
+        row(f"Version {VERSION}", btns)
+        self.upd_hint = tk.StringVar(value="Updates come from downloads.ethmai.com. Your sounds and settings stay.")
+        ttk.Label(f, textvariable=self.upd_hint, style="Muted.TLabel").grid(row=r[0], column=1, columnspan=2,
+                                                                          sticky="w", pady=(0, 4))
+        r[0] += 1
 
         head("Local network remote")
         self.remote_on = tk.BooleanVar(value=self.cfg["remote_enabled"])
@@ -581,6 +604,97 @@ class App:
             w.deiconify()
             w.lift()
         self.settings_visible = not self.settings_visible
+
+    # ---- updates
+    def on_update_toggle(self):
+        self.cfg["check_updates"] = self.upd_auto.get()
+        self.save_config()
+
+    def check_updates(self, manual=False):
+        if manual:
+            self.check_btn.state(["disabled"])
+            self.upd_hint.set("Checking…")
+
+        def work():
+            try:
+                info, err = updater.check(VERSION), None
+            except Exception as ex:
+                info, err = None, ex
+            self.root.after(0, self._update_checked, info, err, manual)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_checked(self, info, err, manual):
+        if manual:
+            self.check_btn.state(["!disabled"])
+        if err is not None:
+            if manual:
+                self.upd_hint.set(f"Couldn't reach the update server. Check your connection and try again. ({err})")
+            return
+        if info is None:
+            if manual:
+                self.upd_hint.set(f"You're up to date. {VERSION} is the newest version.")
+            return
+        self.update_info = info
+        self.upd_hint.set(f"Version {info['version']} is available.")
+        self.update_btn.configure(text=f"Update to {info['version']}")
+        if not self.update_btn.winfo_ismapped():
+            self.update_btn.pack(side="right", padx=(0, 6), before=self.relay_lbl)
+        if manual:
+            self.start_update()
+
+    def start_update(self):
+        info = self.update_info
+        if info is None or self.updating:
+            return
+        if not updater.can_install():
+            msg = (f"Version {info['version']} is available. This copy can't update itself"
+                   + (" because it's running from source." if not FROZEN else
+                      " because its folder is read-only.") + " Open the download page?")
+            if messagebox.askyesno("Update Soundboard", msg, parent=self.root):
+                webbrowser.open(updater.PAGE)
+            return
+        notes = "".join(f"\n  •  {n}" for n in info.get("notes", [])[:8])
+        msg = (f"Version {info['version']} is ready ({info['size'] / 1048576:.0f} MB)."
+               + (f"\n\nWhat's new:{notes}" if notes else "")
+               + "\n\nSoundboard will close, update and reopen. Your sounds and settings stay as they are.")
+        if not messagebox.askyesno("Update Soundboard", msg, parent=self.root):
+            return
+        self.updating = True
+        self.update_btn.state(["disabled"])
+        self.status.configure(foreground=AMBER)
+        self.set_status(f"Downloading version {info['version']}…")
+
+        def progress(f):
+            self.root.after(0, self.set_status, f"Downloading version {info['version']}… {int(f * 100)}%")
+
+        def work():
+            try:
+                path, err = updater.download(info, VERSION, progress), None
+            except Exception as ex:
+                path, err = None, ex
+            self.root.after(0, self._update_downloaded, path, err)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_downloaded(self, path, err):
+        self.status.configure(foreground=MUTED)
+        if err is not None:
+            self.updating = False
+            self.update_btn.state(["!disabled"])
+            self.set_status("⚠ The update didn't download.")
+            messagebox.showerror("Update Soundboard", f"The update didn't download: {err}", parent=self.root)
+            return
+        self.set_status("Installing the update. Soundboard will reopen in a moment…")
+        self.root.update()
+        try:
+            updater.launch_installer(path)
+        except Exception as ex:
+            self.updating = False
+            self.update_btn.state(["!disabled"])
+            messagebox.showerror("Update Soundboard", f"The update couldn't start: {ex}", parent=self.root)
+            return
+        self.on_close()
 
     # ---- first run
     def first_run_prompts(self):
