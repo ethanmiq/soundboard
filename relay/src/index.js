@@ -8,6 +8,7 @@
 //   phone  -> POST /api/pair {code}             -> {d, k}
 import { DurableObject } from "cloudflare:workers";
 import { PAGE } from "./page.js";
+import { FAVICON_SVG, FAVICON_ICO_B64, TOUCH_ICON_B64 } from "./icons.js";
 
 const ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_MSG = 64 * 1024;
@@ -158,6 +159,13 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    if (request.method === "GET" && (path === "/favicon.svg" || path === "/favicon.ico" || path === "/apple-touch-icon.png")) {
+      const bin = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const [body, type] = path === "/favicon.svg" ? [FAVICON_SVG, "image/svg+xml"]
+        : path === "/favicon.ico" ? [bin(FAVICON_ICO_B64), "image/x-icon"] : [bin(TOUCH_ICON_B64), "image/png"];
+      return new Response(body, { headers: { "content-type": type, "cache-control": "public, max-age=86400" } });
+    }
 
     if (path === "/" && request.method === "GET") {
       return new Response(PAGE, {
