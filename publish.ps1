@@ -1,15 +1,24 @@
 # Builds the app and publishes it to downloads.ethmai.com, where the app's update button finds it.
 # Bump VERSION in soundboard.py first. Usage:
-#   .\publish.ps1 -Notes "Added X|Fixed Y"     (separate notes with |)
-param([string]$Notes = "", [switch]$SkipBuild)
+#   .\publish.ps1 -FromRelease -Notes "Added X|Fixed Y"   (separate notes with |)
+# -FromRelease (the normal way): push a tag like v1.0.1 first; GitHub Actions builds and signs it,
+#   then this copies that release's zip to the download site.
+# Without it, the zip is built on this PC instead, and it isn't signed.
+param([string]$Notes = "", [switch]$SkipBuild, [switch]$FromRelease)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
 $version = (.\.venv\Scripts\python -c "import re;print(re.search(r'^VERSION = \""(.+?)\""', open('soundboard.py',encoding='utf-8').read(), re.M).group(1))").Trim()
-if (-not $SkipBuild) { & .\build.ps1 }
 $file = "Soundboard-$version-windows.zip"
 $zip = "dist\$file"
-Copy-Item "dist\Soundboard-windows.zip" $zip -Force
+New-Item -ItemType Directory -Force dist | Out-Null
+if ($FromRelease) {
+  gh release download "v$version" --repo ethanmiq/soundboard --pattern $file --dir dist --clobber
+  if ($LASTEXITCODE) { throw "No GitHub release v$version with $file yet. Push the tag and wait for the workflow." }
+} else {
+  if (-not $SkipBuild) { & .\build.ps1 }
+  Copy-Item "dist\Soundboard-windows.zip" $zip -Force
+}
 $info = [ordered]@{
   version = $version
   date    = (Get-Date -Format "yyyy-MM-dd")

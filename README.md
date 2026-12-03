@@ -13,22 +13,41 @@ A small Windows soundboard that plays audio clips **through your microphone** (D
 You don't need Python for this. Download it from **https://downloads.ethmai.com**.
 
 1. Unzip the download anywhere, for example into `Documents`, and open `Soundboard\Soundboard.exe`. Keep the whole folder together.
-2. Windows may show **Windows protected your PC** because the app isn't code-signed. Click **More info → Run anyway**.
+2. Windows may show **Windows protected your PC** while the app is new. Click **More info → Run anyway**.
 3. Say yes to adding Soundboard to your desktop and Start menu.
 4. If you don't have SteelSeries Sonar, the app walks you through installing the free [VB-Audio Virtual Cable](https://vb-audio.com/Cable/). Then pick **CABLE Output** as your mic in Discord or your game.
 5. Click **Add sounds** to make your own board, and **Pair a phone** to control it from your phone.
 
 When a new version is out, an **Update to x.y.z** button appears at the top of the app. It downloads the new version, checks it against the published SHA-256, swaps the files and reopens. Your settings and sounds are kept in `%APPDATA%\Soundboard`, so updates never touch them. **Settings → Open sounds folder** opens it.
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [ethanmiq](https://github.com/ethanmiq)
+- Approvers: [ethanmiq](https://github.com/ethanmiq)
+
+Signed releases are built from this repository by the [Build and release](.github/workflows/release.yml) workflow on GitHub-hosted runners, and every signing request is approved by hand. Only `Soundboard.exe` is signed with this certificate. The bundled libraries (Python, NumPy, PortAudio, libsndfile, FFmpeg through PyAV, and the rest of `requirements.txt`) are shipped as their upstream projects publish them.
+
+## Privacy
+
+Soundboard keeps your sounds and settings on your PC. It contacts other systems only for features you use:
+
+- **Phone remote:** when you pair a phone, the app connects to the relay at soundboard.ethmai.com and sends the names, colors and lengths of your clips and which one is playing, so the phone can show them. Your sound files never leave your PC. Until you pair a phone, the app doesn't contact the relay at all, and **Unpair all phones** disconnects it again.
+- **Update check:** when the app opens, it asks downloads.ethmai.com for the newest version number, sending only the app's own version. You can turn this off in **Settings → Updates**.
+
+Both services are covered by the [ethmai.com privacy policy](https://ethmai.com/privacy).
+
 ## Build and publish a release
 
-`.\build.ps1` just builds `dist\Soundboard\` and `dist\Soundboard-windows.zip` (about 50 MB). To release, bump `VERSION` at the top of `soundboard.py`, then:
+`.\build.ps1` builds `dist\Soundboard\` and `dist\Soundboard-windows.zip` (about 50 MB) on your own PC for testing.
 
-```powershell
-.\publish.ps1 -Notes "What changed|Another change"
-```
+Releases are built by GitHub Actions so they can be signed:
 
-This builds, uploads `Soundboard-<version>-windows.zip` to the `ethmai-downloads` R2 bucket, then uploads `soundboard/latest.json` (version, size, SHA-256, notes), which the download page and every installed copy read. The site itself is in the separate `downloads` repo. Everyone who uses the build shares the relay at soundboard.ethmai.com, and each PC gets its own private board on it.
+1. Bump `VERSION` at the top of `soundboard.py` and commit.
+2. Tag and push: `git tag v1.0.1; git push origin main v1.0.1`. The [workflow](.github/workflows/release.yml) builds the app on a GitHub-hosted runner, sends it to SignPath for signing, and attaches the zip to a GitHub Release.
+3. Approve the signing request in SignPath when it asks.
+4. Copy the release to the download site: `.\publish.ps1 -FromRelease -Notes "What changed|Another change"`. This uploads the zip and `soundboard/latest.json` (version, size, SHA-256, notes) to the `ethmai-downloads` R2 bucket, and every installed copy's update button picks it up. The site itself is in the separate `downloads` repo.
 
 ## Install from source
 
@@ -113,3 +132,7 @@ Off by default. If it's enabled in **Settings**, the app also serves the same to
 - `relay/` holds the Cloudflare Worker: relay, pairing, and the phone page.
 - `remote.py` contains the optional LAN remote.
 - `updater.py` checks downloads.ethmai.com for new versions and installs them.
+
+## License
+
+[MIT](LICENSE). Third-party libraries bundled in the Windows build keep their own licenses.

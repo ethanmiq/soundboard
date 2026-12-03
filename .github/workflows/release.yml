@@ -1,0 +1,100 @@
+# Builds Soundboard.exe from source on a GitHub-hosted Windows runner.
+# - Every push and pull request: build and keep the unsigned app as a workflow artifact.
+# - A tag like v1.0.1: also sign it through SignPath (once SignPath is set up) and attach the zip to a GitHub Release.
+#   publish.ps1 -FromRelease then copies that release to downloads.ethmai.com.
+#
+# SignPath setup: add repository variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG and
+# SIGNPATH_POLICY_SLUG, and the secret SIGNPATH_API_TOKEN. Until they exist, releases are unsigned.
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path soundboard.py -Pattern '^VERSION = "(.+?)"').Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$v") {
+            throw "Tag $env:GITHUB_REF_NAME doesn't match VERSION $v in soundboard.py"
+          }
+
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt pyinstaller==6.22.3
+
+      - name: Build
+        run: pyinstaller --noconfirm --clean --log-level WARN soundboard.spec
+
+      - name: Upload unsigned app
+        id: upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Soundboard-${{ steps.version.outputs.version }}-unsigned
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Sign with SignPath
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          parameters: |
+            version: "${{ needs.build.outputs.version }}"
+          wait-for-completion: true
+          output-artifact-directory: app
+
+      - name: Use the unsigned build
+        if: vars.SIGNPATH_ORGANIZATION_ID == ''
+        uses: actions/download-artifact@v4
+        with:
+          name: Soundboard-${{ needs.build.outputs.version }}-unsigned
+          path: app
+
+      - name: Zip and publish the GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SIGNED: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        run: |
+          $zip = "Soundboard-$env:VERSION-windows.zip"
+          Compress-Archive -Path app/Soundboard -DestinationPath $zip
+          $sig = Get-AuthenticodeSignature app/Soundboard/Soundboard.exe
+          Write-Host "Soundboard.exe signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          $note = if ($env:SIGNED -eq "true") { "Signed by SignPath Foundation." } else { "Not code-signed yet." }
+          gh release create $env:GITHUB_REF_NAME $zip --repo $env:GITHUB_REPOSITORY --title "Soundboard $env:VERSION" `
+            --notes "Download from https://downloads.ethmai.com or below. $note Built by GitHub Actions run $env:GITHUB_RUN_ID from commit $env:GITHUB_SHA."

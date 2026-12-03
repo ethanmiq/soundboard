@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 import uuid
 
@@ -41,7 +42,7 @@ try:
 except Exception:  # pragma: no cover
     qrcode = None
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 FROZEN = getattr(sys, "frozen", False)  # running as the packaged Soundboard.exe
 # bundled read-only files (icon) live next to the code; settings and sounds live in a
 # per-user folder when packaged, so every person who installs it has their own board
@@ -72,6 +73,7 @@ DEFAULT_CONFIG = {
     "allow_overlap": True,
     "stop_hotkey": "",
     "relay_enabled": True,     # phone remote through the cloud relay (no ports / IPs)
+    "relay_paired": False,     # connect to the relay only once you've chosen to pair a phone
     "relay_url": "https://soundboard.ethmai.com",
     "check_updates": True,
     "relay_device": "",        # generated on first run
@@ -401,7 +403,10 @@ class App:
         if os.path.exists(CONFIG_PATH):
             try:
                 with open(CONFIG_PATH, encoding="utf-8") as f:
-                    cfg.update(json.load(f))
+                    saved = json.load(f)
+                # boards from before relay_paired existed were already using the relay
+                saved.setdefault("relay_paired", True)
+                cfg.update(saved)
             except Exception:
                 pass
         if not cfg["mic_output"]:
@@ -760,7 +765,7 @@ class App:
         if self.relay is not None:
             self.relay.stop()
             self.relay = None
-        if not self.cfg["relay_enabled"]:
+        if not (self.cfg["relay_enabled"] and self.cfg.get("relay_paired")):
             self.relay_lbl.configure(text="")
             return
         c = self.cfg
@@ -776,9 +781,13 @@ class App:
                                  fg=MINT if ok else MUTED)
 
     def pair_dialog(self):
-        if self.relay is None:
+        if not self.cfg["relay_enabled"]:
             messagebox.showinfo("Phone remote", "The phone remote is turned off in config.json (relay_enabled).")
             return
+        if self.relay is None:  # first pairing: only now does the app start talking to the relay
+            self.cfg["relay_paired"] = True
+            self.save_config()
+            self.apply_relay()
         win = tk.Toplevel(self.root, bg=PANEL)
         win.title("Pair a phone")
         win.transient(self.root)
@@ -857,6 +866,10 @@ class App:
 
         def fetch():
             try:
+                for _ in range(50):
+                    if self.relay is None or self.relay.connected:
+                        break
+                    time.sleep(0.2)
                 res = self.relay.create_pair_code()
                 self.root.after(0, got, res, None)
             except Exception as ex:
@@ -875,9 +888,12 @@ class App:
             return
         self.cfg["relay_phone_key"] = secrets.token_urlsafe(18)
         self.save_config()
+        self.cfg["relay_paired"] = False
+        self.save_config()
         if self.relay is not None:
             self.relay.set_phone_key(self.cfg["relay_phone_key"])
-        self.set_status("All phones unpaired.")
+            self.root.after(1500, self.apply_relay)  # let the new key reach the relay, then disconnect
+        self.set_status("All phones unpaired. The phone remote stays off until you pair one again.")
 
     # ---- LAN remote
     def remote_state(self):
