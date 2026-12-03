@@ -42,7 +42,7 @@ try:
 except Exception:  # pragma: no cover
     qrcode = None
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 FROZEN = getattr(sys, "frozen", False)  # running as the packaged Soundboard.exe
 # bundled read-only files (icon) live next to the code; settings and sounds live in a
 # per-user folder when packaged, so every person who installs it has their own board
@@ -771,7 +771,7 @@ class App:
             return
         c = self.cfg
         self.relay = RelayClient(c["relay_url"], c["relay_device"], c["relay_secret"], c["relay_phone_key"],
-                                 self.remote_state, self.play, self.engine.stop_all,
+                                 self.remote_state, self.tap, self.engine.stop_all,
                                  on_status=lambda s: self.root.after(0, self._relay_status, s))
         self.relay.start()
         self._relay_status("connecting…")
@@ -912,7 +912,7 @@ class App:
             return
         try:
             self.remote = RemoteServer(int(self.cfg["remote_port"]), self.cfg["remote_key"],
-                                       self.remote_state, self.play, self.engine.stop_all,
+                                       self.remote_state, self.tap, self.engine.stop_all,
                                        hostname=self.cfg.get("remote_hostname", ""))
             self.remote.start()
             self.remote_url.set(self.remote.url)
@@ -1174,6 +1174,14 @@ class App:
         except Exception as ex:
             self.root.after(0, self.set_status, f"⚠ Couldn't play {c['name']}: {ex}")
 
+    def tap(self, cid):
+        """A click on a pad, or a tap on a phone: plays the clip, or stops it if it's already playing.
+        Hotkeys keep using play(), so pressing one again restarts the clip."""
+        if cid in self.engine.playing_ids():
+            self.engine.stop(cid)
+        else:
+            self.play(cid)
+
     def clip_duration(self, c):
         p = self.abs(c["path"])
         if p not in self.durs:
@@ -1204,12 +1212,12 @@ class App:
             cid = c["id"]
             self.tiles[cid] = {"cv": cv, "clip": c, "hover": False, "playing": False, "progress": 0.0}
             cv.bind("<Configure>", lambda e, cid=cid: self._draw_pad(cid))
-            cv.bind("<Button-1>", lambda e, cid=cid: self.play(cid))
+            cv.bind("<Button-1>", lambda e, cid=cid: self.tap(cid))
             cv.bind("<Button-3>", lambda e, cid=cid: self.clip_menu(e, cid))
             cv.bind("<Enter>", lambda e, cid=cid: self._hover(cid, True))
             cv.bind("<Leave>", lambda e, cid=cid: self._hover(cid, False))
-            cv.bind("<Return>", lambda e, cid=cid: self.play(cid))
-            cv.bind("<space>", lambda e, cid=cid: self.play(cid))
+            cv.bind("<Return>", lambda e, cid=cid: self.tap(cid))
+            cv.bind("<space>", lambda e, cid=cid: self.tap(cid))
             cv.bind("<FocusIn>", lambda e, cid=cid: self._draw_pad(cid))
             cv.bind("<FocusOut>", lambda e, cid=cid: self._draw_pad(cid))
         hk = self.cfg["stop_hotkey"]
