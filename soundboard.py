@@ -660,7 +660,7 @@ class App:
                 webbrowser.open(updater.PAGE)
             return
         notes = "".join(f"\n  •  {n}" for n in info.get("notes", [])[:8])
-        msg = (f"Version {info['version']} is ready ({info['size'] / 1048576:.0f} MB)."
+        msg = (f"Version {info['version']} is ready ({info['asset']['size'] / 1048576:.0f} MB)."
                + (f"\n\nWhat's new:{notes}" if notes else "")
                + "\n\nSoundboard will close, update and reopen. Your sounds and settings stay as they are.")
         if not messagebox.askyesno("Update Soundboard", msg, parent=self.root):
@@ -703,7 +703,8 @@ class App:
 
     # ---- first run
     def first_run_prompts(self):
-        if FROZEN and self.first_run:
+        # the installer already made shortcuts; only an unzipped copy needs to offer them
+        if FROZEN and self.first_run and not updater.is_installed():
             if messagebox.askyesno("Soundboard", "Add Soundboard to your desktop and Start menu?", parent=self.root):
                 self.make_shortcuts()
 

@@ -1,16 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Paste into the SignPath project's artifact configuration.
-     The GitHub artifact is a zip of dist/, so the app sits in a Soundboard/ folder inside it.
-     Product name and version must match what soundboard.spec stamps into the exe. -->
+     A release sends two signing requests, each a zip with one of these in it:
+       1. the app (a zip of dist/, so Soundboard.exe sits in a Soundboard/ folder)
+       2. the installer built from the signed app, Soundboard-<version>-setup.exe at the top level
+     Product name and version must match what soundboard.spec and installer/soundboard.iss stamp in. -->
 <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
   <parameters>
     <parameter name="version" required="true" />
   </parameters>
   <zip-file>
-    <directory path="Soundboard">
-      <pe-file path="Soundboard.exe" product-name="Soundboard" product-version="${version}">
-        <authenticode-sign />
-      </pe-file>
-    </directory>
+    <pe-file path="Soundboard/Soundboard.exe" min-matches="0" product-name="Soundboard" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+    <pe-file path="Soundboard-*-setup.exe" min-matches="0" product-name="Soundboard" product-version="${version}">
+      <authenticode-sign />
+    </pe-file>
   </zip-file>
 </artifact-configuration>
