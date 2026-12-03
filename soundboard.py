@@ -42,7 +42,7 @@ try:
 except Exception:  # pragma: no cover
     qrcode = None
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 FROZEN = getattr(sys, "frozen", False)  # running as the packaged Soundboard.exe
 # bundled read-only files (icon) live next to the code; settings and sounds live in a
 # per-user folder when packaged, so every person who installs it has their own board
@@ -1357,7 +1357,7 @@ class App:
         x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_height()) // 3
         win.geometry(f"+{x}+{y}")
-        keyboard.unhook_all_hotkeys()  # so the capture doesn't fire existing ones
+        clear_hotkeys()  # so the capture doesn't fire existing ones
 
         def worker():
             try:
@@ -1403,10 +1403,7 @@ class App:
     def register_hotkeys(self):
         if keyboard is None:
             return
-        try:
-            keyboard.unhook_all_hotkeys()
-        except Exception:
-            pass
+        clear_hotkeys()
         bad = []
         for c in self.cfg["clips"]:
             if c.get("hotkey"):
@@ -1434,6 +1431,15 @@ class App:
             self.relay.stop()
         self.engine.shutdown()
         self.root.destroy()
+
+
+def clear_hotkeys():
+    """Remove every registered hotkey. keyboard 0.13.5's unhook_all_hotkeys() raises AttributeError until the
+    first hotkey has been added (its listener isn't set up yet), which used to break capturing the first one."""
+    try:
+        keyboard.unhook_all_hotkeys()
+    except Exception:
+        pass
 
 
 _instance_mutex = None

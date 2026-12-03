@@ -33,14 +33,14 @@ export const PAGE = `<!DOCTYPE html>
   .state.on { color: #5FC7A0; }
   .state.on:before { background: #5FC7A0; }
 
-  .stop { border: 0; border-radius: 12px; background: #8E423F; color: #EDE6DA; font: inherit;
+  .stop { touch-action: manipulation; border: 0; border-radius: 12px; background: #8E423F; color: #EDE6DA; font: inherit;
     font-size: 18px; font-weight: 700; padding: 15px 24px; -webkit-appearance: none; }
   .stop:active { background: #B5463F; }
 
   .grid { display: -webkit-box; display: -webkit-flex; display: flex;
     -webkit-flex-wrap: wrap; flex-wrap: wrap; -webkit-user-select: none; user-select: none; }
   .cell { width: 25%; padding: 6px; }
-  .pad { position: relative; height: 132px; padding: 16px 16px 14px; border-radius: 14px; overflow: hidden;
+  .pad { position: relative; height: 132px; padding: 16px 16px 14px; border-radius: 14px; overflow: hidden; touch-action: manipulation;
     color: #EDE6DA; -webkit-transition: -webkit-transform .08s; transition: transform .08s; }
   .pad .lip { position: absolute; left: 14px; right: 14px; top: 0; height: 4px; border-radius: 0 0 3px 3px; }
   .pad .name { font-size: 20px; font-weight: 700; line-height: 1.15; word-wrap: break-word;
@@ -138,12 +138,25 @@ export const PAGE = `<!DOCTYPE html>
 
   function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 
+  // A pad fires when a finger lifts without having moved, so dragging across the pads scrolls the page
+  // instead of playing whatever was touched first. Mouse and keyboard still use the plain click.
   function press(el, fn) {
-    var touched = false;
-    el.addEventListener("touchstart", function (e) { e.preventDefault(); touched = true; el.className += " down"; fn(); }, false);
+    var touched = false, live = false, x0 = 0, y0 = 0;
     var up = function () { el.className = el.className.replace(/ down/g, ""); };
-    el.addEventListener("touchend", up, false);
-    el.addEventListener("touchcancel", up, false);
+    el.addEventListener("touchstart", function (e) {
+      if (e.touches.length > 1) { live = false; up(); return; }
+      touched = true; live = true; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY;
+      el.className += " down";
+    }, false);
+    el.addEventListener("touchmove", function (e) {
+      var t = e.touches[0];
+      if (live && (Math.abs(t.clientX - x0) > 10 || Math.abs(t.clientY - y0) > 10)) { live = false; up(); }
+    }, false);
+    el.addEventListener("touchend", function (e) {
+      up();
+      if (live) { live = false; e.preventDefault(); fn(); }  // preventDefault stops the click that follows
+    }, false);
+    el.addEventListener("touchcancel", function () { live = false; up(); }, false);
     el.addEventListener("click", function () { if (!touched) fn(); touched = false; }, false);
   }
 
