@@ -16,6 +16,7 @@ INK = "#1E1C1A"       # text on lit pads / primary buttons
 AMBER = "#F2A541"     # primary action
 AMBER_HI = "#F6B964"
 CORAL = "#E5484D"     # stop / destructive
+TEAL = "#2DD4BF"      # the ethmai.com logo's colour, used only for the footer mark on hover
 
 PAD_COLORS = [
     ("Coral", "#E5484D"),
@@ -147,3 +148,105 @@ def style_ttk(root):
     root.option_add("*TCombobox*Listbox.font", font(10))
     root.option_add("*Menu.font", font(10))
     return s
+
+
+def style_titlebar(win, color=CHASSIS):
+    """Paint the Windows title bar to match the window instead of the default white.
+    Windows 11 takes an exact caption colour; Windows 10 gets its dark title bar. Elsewhere it does nothing."""
+    try:
+        import ctypes
+        win.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
+        dwm = ctypes.windll.dwmapi
+
+        def put(attr, value):
+            v = ctypes.c_int(value)
+            return dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
+
+        ref = lambda hx: int(hx[5:7] + hx[3:5] + hx[1:3], 16)  # COLORREF is 0x00BBGGRR
+        if put(20, 1) != 0:  # DWMWA_USE_IMMERSIVE_DARK_MODE (19 on early Windows 10 builds)
+            put(19, 1)
+        put(35, ref(color))  # DWMWA_CAPTION_COLOR
+        put(34, ref(color))  # DWMWA_BORDER_COLOR
+        put(36, ref(BONE))   # DWMWA_TEXT_COLOR
+    except Exception:
+        pass
+
+
+class SlimScrollbar:
+    """A thin rounded scrollbar thumb drawn on a canvas, in place of ttk's boxy one. It widens and brightens
+    under the pointer, pages on a click in the track, and drags like any scrollbar."""
+
+    def __init__(self, parent, command, bg=CHASSIS, width=14):
+        import tkinter as tk
+        self.cv = tk.Canvas(parent, width=width, bg=bg, highlightthickness=0, bd=0)
+        self.command = command
+        self.lo, self.hi = 0.0, 1.0
+        self.hot = self.dragging = False
+        self._grab = None
+        cv = self.cv
+        cv.bind("<Configure>", lambda e: self._draw())
+        cv.bind("<Enter>", lambda e: self._set_hot(True))
+        cv.bind("<Leave>", lambda e: self._set_hot(False))
+        cv.bind("<Button-1>", self._press)
+        cv.bind("<B1-Motion>", self._drag)
+        cv.bind("<ButtonRelease-1>", self._release)
+
+    # geometry passthroughs so it can be packed like a widget
+    def pack(self, **kw):
+        self.cv.pack(**kw)
+
+    def pack_forget(self):
+        self.cv.pack_forget()
+
+    def winfo_ismapped(self):
+        return self.cv.winfo_ismapped()
+
+    def set(self, lo, hi):
+        self.lo, self.hi = float(lo), float(hi)
+        self._draw()
+
+    def _thumb(self):
+        h = max(1, self.cv.winfo_height())
+        span = max(28, (self.hi - self.lo) * h)  # keep a long list's thumb easy to grab
+        top = self.lo / max(1e-6, 1 - (self.hi - self.lo)) * (h - span) if self.hi - self.lo < 1 else 0
+        return top, top + span
+
+    def _draw(self):
+        cv = self.cv
+        cv.delete("all")
+        if self.hi - self.lo >= 1:
+            return
+        w = cv.winfo_width()
+        y0, y1 = self._thumb()
+        thick = 8 if (self.hot or self.dragging) else 4
+        color = mix(EDGE, BONE, 0.32) if self.dragging else (mix(EDGE, BONE, 0.18) if self.hot else EDGE)
+        x = w - 3 - thick / 2
+        r = thick / 2
+        cv.create_line(x, y0 + 2 + r, x, y1 - 2 - r, width=thick, fill=color, capstyle="round")
+
+    def _set_hot(self, on):
+        self.hot = on
+        self._draw()
+
+    def _press(self, e):
+        y0, y1 = self._thumb()
+        if y0 <= e.y <= y1:
+            self.dragging, self._grab = True, (e.y, self.lo)
+            self._draw()
+        else:
+            self.command("scroll", -1 if e.y < y0 else 1, "pages")
+
+    def _drag(self, e):
+        if not self.dragging:
+            return
+        h = max(1, self.cv.winfo_height())
+        y_start, lo_start = self._grab
+        y0, y1 = self._thumb()
+        travel = max(1, h - (y1 - y0))
+        frac = lo_start + (e.y - y_start) / travel * (1 - (self.hi - self.lo))
+        self.command("moveto", max(0.0, min(1.0, frac)))
+
+    def _release(self, e):
+        self.dragging = False
+        self._draw()

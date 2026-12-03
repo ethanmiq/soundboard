@@ -85,6 +85,8 @@ The app auto-selects either of these on first run if it finds one. **Monitor on*
 
   Saving writes just the selection to `sounds/trimmed/` and keeps the original, so you can re-trim later or use **Undo trim**.
 - **Click** a tile to play it, and click it again while it plays to stop it. Taps on a paired phone work the same way. A hotkey pressed again restarts the clip instead.
+- **Favorites:** click the star in a tile's corner (or right-click → Add to favorites) to pin it. Favorites sit in their own group at the top, on your phone too.
+- **Search:** type in the search box, or press Ctrl+F, to show only the sounds whose names match. Esc clears it.
 - **Right-click** a tile to rename it, set or clear a global hotkey, change its volume (0–200%), reorder it, or remove it.
 - **Stop hotkey** sets a global key that stops everything.
 
@@ -136,6 +138,7 @@ Off by default. If it's enabled in **Settings**, the app also serves the same to
 - `relay/` holds the Cloudflare Worker: relay, pairing, and the phone page.
 - `remote.py` contains the optional LAN remote.
 - `updater.py` checks downloads.ethmai.com for new versions and installs them.
+- `tools/make_art.py` draws the app icon and the footer logo images with NumPy.
 
 ## License
 

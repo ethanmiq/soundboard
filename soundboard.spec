@@ -32,7 +32,7 @@ binaries = collect_dynamic_libs("av")
 a = Analysis(
     ["soundboard.py"],
     binaries=binaries,
-    datas=[("soundboard.ico", ".")],
+    datas=[("soundboard.ico", "."), ("assets/logo-*.png", "assets")],
     hiddenimports=hidden,
     excludes=["matplotlib", "PIL.ImageQt", "PyQt5", "PySide6", "IPython", "pytest"],
 )

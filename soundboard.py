@@ -33,8 +33,8 @@ from relay_client import RelayClient
 from trimmer import TrimDialog
 import media
 import updater
-from theme import (AMBER, BONE, CHASSIS, CORAL, DUST, EDGE, INK, PAD_COLORS, WELL, font, hover as pad_hover,
-                   mix, pad_color, round_rect, style_ttk, unlit)
+from theme import (AMBER, BONE, CHASSIS, CORAL, DUST, EDGE, INK, PAD_COLORS, TEAL, WELL, SlimScrollbar, font,
+                   hover as pad_hover, mix, pad_color, round_rect, style_titlebar, style_ttk, unlit)
 import theme
 
 try:
@@ -42,7 +42,7 @@ try:
 except Exception:  # pragma: no cover
     qrcode = None
 
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 FROZEN = getattr(sys, "frozen", False)  # running as the packaged Soundboard.exe
 # bundled read-only files (icon) live next to the code; settings and sounds live in a
 # per-user folder when packaged, so every person who installs it has their own board
@@ -384,6 +384,9 @@ class App:
         root.minsize(600, 440)
         self._style()
         self._build()
+        style_titlebar(root)
+        # every dialog gets a matching title bar the first time it opens
+        root.bind_class("Toplevel", "<Map>", self._style_toplevel, add="+")
         self.apply_devices(initial=True)
         self.render_clips()
         self.register_hotkeys()
@@ -433,6 +436,13 @@ class App:
     def _style(self):
         style_ttk(self.root)
 
+    def _style_toplevel(self, e):
+        w = e.widget
+        if getattr(w, "_titlebar_done", False):
+            return
+        w._titlebar_done = True
+        style_titlebar(w, w.cget("bg"))
+
     def _build(self):
         head = tk.Frame(self.root, bg=BG)
         head.pack(fill="x", padx=20, pady=(16, 0))
@@ -453,6 +463,7 @@ class App:
             side="left", padx=(8, 0))
         self.stop_hk_btn = ttk.Button(bar, style="Quiet.TButton", command=self.set_stop_hotkey)
         self.stop_hk_btn.pack(side="left", padx=(4, 0))
+        self._build_search(bar)
 
         self.settings_win = tk.Toplevel(self.root, bg=PANEL)
         self.settings_win.withdraw()
@@ -470,7 +481,7 @@ class App:
         wrap.pack(fill="both", expand=True, padx=14, pady=(6, 0))
         self.wrap = wrap
         self.canvas = tk.Canvas(wrap, bg=BG, highlightthickness=0)
-        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.canvas.yview)
+        sb = SlimScrollbar(wrap, command=self.canvas.yview, bg=BG)
         self.grid = tk.Frame(self.canvas, bg=BG)
         self.grid.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.grid_win = self.canvas.create_window((0, 0), window=self.grid, anchor="nw")
@@ -489,8 +500,81 @@ class App:
         self.canvas.pack(side="left", fill="both", expand=True)
         self.canvas.bind_all("<MouseWheel>", self._on_wheel)
 
-        self.status = ttk.Label(self.root, style="Status.TLabel", anchor="w")
-        self.status.pack(fill="x", padx=20, pady=(4, 10))
+        foot = tk.Frame(self.root, bg=BG)
+        foot.pack(fill="x", padx=20, pady=(4, 8))
+        self._build_logo(foot)
+        self.status = ttk.Label(foot, style="Status.TLabel", anchor="w")
+        self.status.pack(side="left", fill="x", expand=True)
+
+    def _build_search(self, bar):
+        """A recessed search field on the right of the toolbar. Typing filters the pads by name."""
+        self.search_var = tk.StringVar()
+        box = tk.Frame(bar, bg=WELL, highlightthickness=1, highlightbackground=WELL, highlightcolor=EDGE)
+        box.pack(side="right")
+        glass = tk.Canvas(box, width=30, height=30, bg=WELL, highlightthickness=0)
+        glass.pack(side="left")
+        ring = glass.create_oval(10, 9, 19, 18, outline=MUTED, width=1.6)
+        handle = glass.create_line(18, 17, 22, 21, fill=MUTED, width=1.8, capstyle="round")
+        e = tk.Entry(box, textvariable=self.search_var, bg=WELL, fg=FG, insertbackground=FG, relief="flat", bd=0,
+                     font=font(10), width=20, highlightthickness=0, selectbackground=EDGE, selectforeground=FG)
+        e.pack(side="left", fill="y", ipady=6)
+        hint = tk.Label(box, text="Search sounds", bg=WELL, fg=MUTED, font=font(10), cursor="xterm")
+        clear = tk.Label(box, text="×", bg=WELL, fg=MUTED, font=font(12), cursor="hand2", width=2)
+        self.search_entry = e
+
+        def sync(*_):
+            q = self.search_var.get()
+            if q:
+                hint.place_forget()
+                clear.pack(side="left")
+            else:
+                hint.place(in_=e, x=0, rely=0.5, anchor="w")
+                clear.pack_forget()
+            if getattr(self, "_search_job", None):
+                self.root.after_cancel(self._search_job)
+            self._search_job = self.root.after(90, self._apply_search)
+
+        def reset(_=None):
+            self.search_var.set("")
+            self.root.focus_set()
+            return "break"
+
+        self.search_var.trace_add("write", sync)
+        hint.bind("<Button-1>", lambda _: e.focus_set())
+        clear.bind("<Button-1>", reset)
+        clear.bind("<Enter>", lambda _: clear.configure(fg=FG))
+        clear.bind("<Leave>", lambda _: clear.configure(fg=MUTED))
+        e.bind("<Escape>", reset)
+        def lens(col):
+            glass.itemconfigure(ring, outline=col)
+            glass.itemconfigure(handle, fill=col)
+            box.configure(highlightbackground=EDGE if col == FG else WELL)
+
+        e.bind("<FocusIn>", lambda _: lens(FG))
+        e.bind("<FocusOut>", lambda _: lens(MUTED))
+        self.root.bind("<Control-f>", lambda _: (e.focus_set(), e.select_range(0, "end"), "break")[-1])
+        self._search_job = None
+        sync()
+
+    def _apply_search(self):
+        self._search_job = None
+        self.canvas.yview_moveto(0)
+        self.render_clips()
+
+    def _build_logo(self, foot):
+        """The ethmai.com mark in the footer corner: quiet until hovered, and a link to the site."""
+        big = self.root.winfo_fpixels("1i") / 96 >= 1.5
+        size = 48 if big else 24
+        try:
+            self._logo = tk.PhotoImage(file=os.path.join(RES_DIR, "assets", f"logo-{size}.png"))
+            self._logo_hot = tk.PhotoImage(file=os.path.join(RES_DIR, "assets", f"logo-{size}-hot.png"))
+        except tk.TclError:
+            return
+        mark = tk.Label(foot, image=self._logo, bg=BG, cursor="hand2", bd=0)
+        mark.pack(side="right", padx=(12, 0))
+        mark.bind("<Enter>", lambda _: mark.configure(image=self._logo_hot))
+        mark.bind("<Leave>", lambda _: mark.configure(image=self._logo))
+        mark.bind("<Button-1>", lambda _: webbrowser.open("https://ethmai.com"))
 
     def _on_wheel(self, e):
         w = self.root.winfo_containing(e.x_root, e.y_root)
@@ -900,7 +984,7 @@ class App:
     def remote_state(self):
         return {"clips": [{"id": c["id"], "name": c["name"], "color": pad_color(c.get("color", i)),
                            "dur": round(self.clip_duration(c), 2)}
-                          for i, c in enumerate(list(self.cfg["clips"]))],
+                          for i, c in sorted(enumerate(list(self.cfg["clips"])), key=lambda ic: not ic[1].get("fav"))],
                 "playing": sorted(self.engine.playing_ids())}
 
     def apply_remote(self):
@@ -1198,6 +1282,19 @@ class App:
         for i in range(8):
             self.grid.columnconfigure(i, weight=1 if i < self.COLS else 0, uniform="col" if i < self.COLS else "")
         clips = self.cfg["clips"]
+        for n, c in enumerate(clips):
+            c.setdefault("color", n % len(PAD_COLORS))
+        q = self.search_var.get().strip().lower()
+        shown = [c for c in clips if q in c["name"].lower()] if q else clips
+        favs = [c for c in shown if c.get("fav")]
+        rest = [c for c in shown if not c.get("fav")]
+        if clips and not shown:
+            empty = tk.Frame(self.grid, bg=BG)
+            empty.grid(row=0, column=0, columnspan=self.COLS, sticky="w", padx=6, pady=40)
+            tk.Label(empty, text=f"No sounds match \u201c{self.search_var.get().strip()}\u201d", bg=BG, fg=FG,
+                     font=font(15, "semibold")).pack(anchor="w")
+            tk.Label(empty, text="Check the spelling, or press Esc in the search box to see every sound.",
+                     bg=BG, fg=MUTED, font=font(10)).pack(anchor="w", pady=(4, 0))
         if not clips:
             empty = tk.Frame(self.grid, bg=BG)
             empty.grid(row=0, column=0, columnspan=self.COLS, sticky="w", padx=6, pady=40)
@@ -1205,14 +1302,30 @@ class App:
             tk.Label(empty, text="Add audio clips or videos and each one becomes a pad. Right-click a pad "
                                  "to trim it, give it a hotkey or change its color.",
                      bg=BG, fg=MUTED, font=font(10), wraplength=460, justify="left").pack(anchor="w", pady=(4, 0))
-        for n, c in enumerate(clips):
-            c.setdefault("color", n % len(PAD_COLORS))
+        # favorites sit in their own group at the top; the heading only appears when there are both groups
+        groups = [("Favorites", favs), ("Other sounds", rest)] if favs and rest else [("", favs or rest)]
+        placed, row = [], 0
+        for title, group in groups:
+            if title:
+                head = tk.Frame(self.grid, bg=BG)
+                head.grid(row=row, column=0, columnspan=self.COLS, sticky="ew", padx=7, pady=(10 if row else 2, 0))
+                if title == "Favorites":
+                    star = tk.Canvas(head, width=14, height=14, bg=BG, highlightthickness=0)
+                    star.create_polygon(star_points(7, 7.5, 6.5), fill=AMBER, outline="")
+                    star.pack(side="left", padx=(0, 5))
+                tk.Label(head, text=title, bg=BG, fg=MUTED, font=font(10, "semibold")).pack(side="left")
+                row += 1
+            for k, c in enumerate(group):
+                placed.append((row + k // self.COLS, k % self.COLS, c))
+            row += (len(group) + self.COLS - 1) // self.COLS
+        for r, col_i, c in placed:
             cv = tk.Canvas(self.grid, height=PAD_H, bg=BG, highlightthickness=0, cursor="hand2", takefocus=1)
-            cv.grid(row=n // self.COLS, column=n % self.COLS, sticky="nsew", padx=6, pady=6)
+            cv.grid(row=r, column=col_i, sticky="nsew", padx=6, pady=6)
             cid = c["id"]
             self.tiles[cid] = {"cv": cv, "clip": c, "hover": False, "playing": False, "progress": 0.0}
             cv.bind("<Configure>", lambda e, cid=cid: self._draw_pad(cid))
-            cv.bind("<Button-1>", lambda e, cid=cid: self.tap(cid))
+            cv.bind("<Button-1>", lambda e, cid=cid: self._pad_click(e, cid))
+            cv.bind("<Key-f>", lambda e, cid=cid: self.toggle_fav(cid))
             cv.bind("<Button-3>", lambda e, cid=cid: self.clip_menu(e, cid))
             cv.bind("<Enter>", lambda e, cid=cid: self._hover(cid, True))
             cv.bind("<Leave>", lambda e, cid=cid: self._hover(cid, False))
@@ -1243,7 +1356,12 @@ class App:
         if not lit:  # full-colour lip so the colour still reads when the pad is dark
             cv.create_line(14, 4.5, w - 14, 4.5, fill=col, width=3, capstyle="round")
         name = c["name"] if len(c["name"]) <= 48 else c["name"][:46] + "…"
-        cv.create_text(15, 13, anchor="nw", text=name, fill=text, font=font(12, "pad"), width=w - 30)
+        cv.create_text(15, 13, anchor="nw", text=name, fill=text, font=font(12, "pad"), width=w - 52)
+        sx, sy = w - 21, 21
+        if c.get("fav"):
+            cv.create_polygon(star_points(sx, sy, 7.5), fill=INK if lit else AMBER, outline="")
+        elif t["hover"]:  # a quiet outline shows where to click to favorite
+            cv.create_polygon(star_points(sx, sy, 7.5), fill="", outline=sub, width=1.3)
         cv.create_text(15, h - 12, anchor="sw", text=c.get("hotkey") or "", fill=sub, font=font(9, "cond"))
         d = self.clip_duration(c)
         if d:
@@ -1253,6 +1371,21 @@ class App:
             x1 = 6 + (w - 12) * min(1.0, t["progress"])
             cv.create_rectangle(6, h - 7, w - 6, h - 5, fill=mix(col, INK, 0.25), outline="")
             cv.create_rectangle(6, h - 7, x1, h - 5, fill=INK, outline="")
+
+    def _pad_click(self, e, cid):
+        if e.x > e.widget.winfo_width() - 40 and e.y < 40:  # the star corner
+            self.toggle_fav(cid)
+        else:
+            self.tap(cid)
+
+    def toggle_fav(self, cid):
+        c = self.clip(cid)
+        if not c:
+            return
+        c["fav"] = not c.get("fav")
+        self.save_config()
+        self.render_clips()
+        self.set_status(f"Added {c['name']} to favorites." if c["fav"] else f"Removed {c['name']} from favorites.")
 
     def _hover(self, cid, on):
         if cid in self.tiles:
@@ -1276,6 +1409,8 @@ class App:
         c = self.clip(cid)
         m.add_command(label="Play", command=lambda: self.play(cid))
         m.add_command(label="Stop", command=lambda: self.engine.stop(cid))
+        m.add_command(label="Remove from favorites" if c.get("fav") else "Add to favorites",
+                      command=lambda: self.toggle_fav(cid))
         m.add_separator()
         m.add_command(label="Trim…", command=lambda: self.trim(cid))
         if c.get("source"):
@@ -1324,10 +1459,13 @@ class App:
             self.save_config()
 
     def move(self, cid, d):
+        """Swap with the next pad in the same group (favorites or the rest), so the move is always visible."""
         clips = self.cfg["clips"]
-        i = next(i for i, c in enumerate(clips) if c["id"] == cid)
-        j = i + d
-        if 0 <= j < len(clips):
+        me = self.clip(cid)
+        group = [i for i, c in enumerate(clips) if bool(c.get("fav")) == bool(me.get("fav"))]
+        k = next(k for k, i in enumerate(group) if clips[i]["id"] == cid)
+        if 0 <= k + d < len(group):
+            i, j = group[k], group[k + d]
             clips[i], clips[j] = clips[j], clips[i]
             self.save_config()
             self.render_clips()
@@ -1439,6 +1577,17 @@ class App:
             self.relay.stop()
         self.engine.shutdown()
         self.root.destroy()
+
+
+def star_points(cx, cy, r):
+    """A five-pointed star's outline for a Tk canvas polygon."""
+    import math
+    pts = []
+    for k in range(10):
+        a = -math.pi / 2 + k * math.pi / 5
+        rr = r if k % 2 == 0 else r * 0.45
+        pts += [cx + rr * math.cos(a), cy + rr * math.sin(a)]
+    return pts
 
 
 def clear_hotkeys():
