@@ -12,13 +12,16 @@ A small Windows soundboard that plays audio clips **through your microphone** (D
 
 You don't need Python for this. Download it from **https://downloads.ethmai.com**.
 
-1. Unzip the download anywhere, for example into `Documents`, and open `Soundboard\Soundboard.exe`. Keep the whole folder together.
+1. Open `Soundboard-x.y.z-setup.exe` and click through it. It installs just for you, with no admin password, into `%LOCALAPPDATA%\Programs\Soundboard`, and adds Soundboard to the Start menu (and the desktop, if you leave that ticked).
 2. Windows may show **Windows protected your PC** while the app is new. Click **More info → Run anyway**.
-3. Say yes to adding Soundboard to your desktop and Start menu.
-4. If you don't have SteelSeries Sonar, the app walks you through installing the free [VB-Audio Virtual Cable](https://vb-audio.com/Cable/). Then pick **CABLE Output** as your mic in Discord or your game.
-5. Click **Add sounds** to make your own board, and **Pair a phone** to control it from your phone.
+3. If you don't have SteelSeries Sonar, the app walks you through installing the free [VB-Audio Virtual Cable](https://vb-audio.com/Cable/). Then pick **CABLE Output** as your mic in Discord or your game.
+4. Click **Add sounds** to make your own board, and **Pair a phone** to control it from your phone.
 
 When a new version is out, an **Update to x.y.z** button appears at the top of the app. It downloads the new version, checks it against the published SHA-256, swaps the files and reopens. Your settings and sounds are kept in `%APPDATA%\Soundboard`, so updates never touch them. **Settings → Open sounds folder** opens it.
+
+To remove Soundboard, uninstall it from **Settings → Apps → Installed apps** like any other app. It asks whether to delete your sounds and settings too.
+
+Prefer no installer? The download page also has a portable zip: unzip it anywhere and open `Soundboard\Soundboard.exe`, keeping the folder together. The first time a portable copy updates itself, it becomes an installed copy in the same folder.
 
 ## Code signing policy
 
@@ -27,7 +30,7 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 - Committers and reviewers: [ethanmiq](https://github.com/ethanmiq)
 - Approvers: [ethanmiq](https://github.com/ethanmiq)
 
-Signed releases are built from this repository by the [Build and release](.github/workflows/release.yml) workflow on GitHub-hosted runners, and every signing request is approved by hand. Only `Soundboard.exe` is signed with this certificate. The bundled libraries (Python, NumPy, PortAudio, libsndfile, FFmpeg through PyAV, and the rest of `requirements.txt`) are shipped as their upstream projects publish them.
+Signed releases are built from this repository by the [Build and release](.github/workflows/release.yml) workflow on GitHub-hosted runners, and every signing request is approved by hand. Only `Soundboard.exe` and the `Soundboard-x.y.z-setup.exe` installer are signed with this certificate. The bundled libraries (Python, NumPy, PortAudio, libsndfile, FFmpeg through PyAV, and the rest of `requirements.txt`) are shipped as their upstream projects publish them.
 
 ## Privacy
 
@@ -40,14 +43,14 @@ Both services are covered by the [ethmai.com privacy policy](https://ethmai.com/
 
 ## Build and publish a release
 
-`.\build.ps1` builds `dist\Soundboard\` and `dist\Soundboard-windows.zip` (about 50 MB) on your own PC for testing.
+`.\build.ps1` builds `dist\Soundboard\` and `dist\Soundboard-windows.zip` (about 50 MB) on your own PC for testing, plus `dist\Soundboard-x.y.z-setup.exe` if [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed. The installer script is [installer/soundboard.iss](installer/soundboard.iss).
 
 Releases are built by GitHub Actions so they can be signed:
 
 1. Bump `VERSION` at the top of `soundboard.py` and commit.
-2. Tag and push: `git tag v1.0.1; git push origin main v1.0.1`. The [workflow](.github/workflows/release.yml) builds the app on a GitHub-hosted runner, sends it to SignPath for signing, and attaches the zip to a GitHub Release.
-3. Approve the signing request in SignPath when it asks.
-4. Copy the release to the download site: `.\publish.ps1 -FromRelease -Notes "What changed|Another change"`. This uploads the zip and `soundboard/latest.json` (version, size, SHA-256, notes) to the `ethmai-downloads` R2 bucket, and every installed copy's update button picks it up. The site itself is in the separate `downloads` repo.
+2. Tag and push: `git tag v1.0.3; git push origin main v1.0.3`. The [workflow](.github/workflows/release.yml) builds the app on a GitHub-hosted runner, sends it to SignPath for signing, wraps the signed app in the installer, signs that too, and attaches the installer and the portable zip to a GitHub Release.
+3. Approve the two signing requests in SignPath (app, then installer) when it asks.
+4. Copy the release to the download site: `.\publish.ps1 -FromRelease -Notes "What changed|Another change"`. This uploads the installer, the zip and `soundboard/latest.json` (version, notes, and each file's size and SHA-256) to the `ethmai-downloads` R2 bucket, and every installed copy's update button picks it up. The site itself is in the separate `downloads` repo.
 
 ## Install from source
 

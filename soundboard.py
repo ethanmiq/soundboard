@@ -42,7 +42,7 @@ try:
 except Exception:  # pragma: no cover
     qrcode = None
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 FROZEN = getattr(sys, "frozen", False)  # running as the packaged Soundboard.exe
 # bundled read-only files (icon) live next to the code; settings and sounds live in a
 # per-user folder when packaged, so every person who installs it has their own board
