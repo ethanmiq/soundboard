@@ -10,7 +10,10 @@ import json
 import os
 import secrets
 import shutil
+import subprocess
+import sys
 import threading
+import webbrowser
 import uuid
 
 import numpy as np
@@ -37,8 +40,20 @@ try:
 except Exception:  # pragma: no cover
     qrcode = None
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
+FROZEN = getattr(sys, "frozen", False)  # running as the packaged Soundboard.exe
+# bundled read-only files (icon) live next to the code; settings and sounds live in a
+# per-user folder when packaged, so every person who installs it has their own board
+RES_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+APP_DIR = (os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "Soundboard")
+           if FROZEN else os.path.dirname(os.path.abspath(__file__)))
 CONFIG_PATH = os.path.join(APP_DIR, "config.json")
+if FROZEN:
+    # a windowed exe has nowhere to print errors; keep them in a log so problems can be reported
+    try:
+        os.makedirs(APP_DIR, exist_ok=True)
+        sys.stderr = sys.stdout = open(os.path.join(APP_DIR, "soundboard.log"), "w", encoding="utf-8", buffering=1)
+    except OSError:
+        pass
 SOUNDS_DIR = os.path.join(APP_DIR, "sounds")
 LONG_CLIP_SECONDS = 15  # longer files open in the trimmer right after adding
 AUDIO_EXTS = (".wav", ".mp3", ".ogg", ".flac", ".aiff", ".aif", ".opus")
@@ -101,6 +116,10 @@ def default_device_name(kind):
         return None
     idx = sd.query_hostapis(api)[f"default_{kind}_device"]
     return sd.query_devices(idx)["name"] if idx >= 0 else None
+
+
+def default_input_name():
+    return default_device_name("input")
 
 
 def guess_mic_output():
@@ -366,11 +385,14 @@ class App:
         self.apply_remote()
         self.apply_relay()
         self._tick()
+        root.after(400, self.first_run_prompts)
         root.protocol("WM_DELETE_WINDOW", self.on_close)
 
     # ---- config
     def load_config(self):
         cfg = dict(DEFAULT_CONFIG)
+        self.first_run = not os.path.exists(CONFIG_PATH)
+        os.makedirs(APP_DIR, exist_ok=True)
         if os.path.exists(CONFIG_PATH):
             try:
                 with open(CONFIG_PATH, encoding="utf-8") as f:
@@ -379,6 +401,9 @@ class App:
                 pass
         if not cfg["mic_output"]:
             cfg["mic_output"] = guess_mic_output()
+            # VB-Cable carries only what we send it, so your voice has to be mixed in too
+            if cfg["mic_output"] and "CABLE Input" in cfg["mic_output"] and not cfg["passthrough_input"]:
+                cfg["passthrough_input"] = default_input_name()
         if not cfg["monitor_output"]:
             cfg["monitor_output"] = default_device_name("output")
         if not cfg["remote_key"]:
@@ -523,6 +548,8 @@ class App:
                                 style="Panel.TCheckbutton", command=self.on_volume))
         hint("When off, starting a sound stops the others.")
 
+        row("", ttk.Button(f, text="Open sounds folder", command=self.open_sounds_folder))
+
         head("Local network remote")
         self.remote_on = tk.BooleanVar(value=self.cfg["remote_enabled"])
         self.remote_url = tk.StringVar()
@@ -554,6 +581,65 @@ class App:
             w.deiconify()
             w.lift()
         self.settings_visible = not self.settings_visible
+
+    # ---- first run
+    def first_run_prompts(self):
+        if FROZEN and self.first_run:
+            if messagebox.askyesno("Soundboard", "Add Soundboard to your desktop and Start menu?", parent=self.root):
+                self.make_shortcuts()
+
+    def make_shortcuts(self):
+        exe = sys.executable
+        q = lambda v: v.replace("'", "''")
+        ps = (
+            "$s = New-Object -ComObject WScript.Shell; "
+            "foreach ($d in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))) {"
+            " $l = $s.CreateShortcut((Join-Path $d 'Soundboard.lnk'));"
+            f" $l.TargetPath = '{q(exe)}'; $l.WorkingDirectory = '{q(os.path.dirname(exe))}';"
+            f" $l.IconLocation = '{q(exe)},0'; $l.Save() }}"
+        )
+        try:
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=20, check=True)
+            self.set_status("Added Soundboard to your desktop and Start menu.")
+        except Exception as ex:
+            self.set_status(f"⚠ Couldn't add shortcuts: {ex}")
+
+    def setup_help(self):
+        win = tk.Toplevel(self.root, bg=PANEL)
+        win.title("Set up your mic")
+        win.transient(self.root)
+        win.resizable(False, False)
+        body = tk.Frame(win, bg=PANEL, padx=28, pady=24)
+        body.pack()
+        tk.Label(body, text="One more step to reach your mic", bg=PANEL, fg=FG,
+                 font=font(16, "semibold")).pack(anchor="w")
+        steps = (
+            "Soundboard plays sounds into a virtual microphone, and this PC doesn't have one yet.",
+            "1.  Install VB-Audio Virtual Cable. It's free.",
+            "2.  Restart your PC if the installer asks, then reopen Soundboard. It finds the cable "
+            "and passes your real mic through it automatically.",
+            "3.  In Discord or your game, choose CABLE Output as your microphone.",
+            "Using SteelSeries Sonar? You don't need the cable. Choose SteelSeries Sonar - Microphone "
+            "in Settings instead.",
+        )
+        for i, line in enumerate(steps):
+            tk.Label(body, text=line, bg=PANEL, fg=FG if 0 < i < 4 else MUTED, font=font(10),
+                     wraplength=430, justify="left").pack(anchor="w", pady=(10 if i in (1, 4) else 4, 0))
+        btns = tk.Frame(body, bg=PANEL)
+        btns.pack(fill="x", pady=(20, 0))
+        ttk.Button(btns, text="Get VB-Cable", style="Primary.TButton",
+                   command=lambda: webbrowser.open("https://vb-audio.com/Cable/")).pack(side="right")
+        ttk.Button(btns, text="Open settings", command=lambda: (win.destroy(), self.settings_visible or
+                                                                 self.toggle_settings())).pack(side="right", padx=8)
+        ttk.Button(btns, text="Later", style="Quiet.TButton", command=win.destroy).pack(side="left")
+        win.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_width()) // 2
+        win.geometry(f"+{max(0, x)}+{self.root.winfo_rooty() + 80}")
+
+    def open_sounds_folder(self):
+        os.makedirs(SOUNDS_DIR, exist_ok=True)
+        os.startfile(SOUNDS_DIR)
 
     # ---- phone remote via relay
     def apply_relay(self):
@@ -762,7 +848,7 @@ class App:
         if problems:
             self.set_status("⚠ " + "; ".join(problems))
             if initial and not self.cfg["mic_output"]:
-                self.toggle_settings()
+                self.root.after(600, self.setup_help)
         else:
             self.set_status(f"Sending to {self.cfg['mic_output']}")
 
@@ -1219,7 +1305,28 @@ class App:
         self.root.destroy()
 
 
+_instance_mutex = None
+
+
+def already_running():
+    """True if another Soundboard is open (two would fight over hotkeys and the phone link)."""
+    global _instance_mutex
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        _instance_mutex = k32.CreateMutexW(None, False, "Local\\SoundboardApp.SingleInstance")
+        return k32.GetLastError() == 183  # ERROR_ALREADY_EXISTS
+    except Exception:
+        return False
+
+
 def main():
+    if already_running():
+        r = tk.Tk()
+        r.withdraw()
+        messagebox.showinfo("Soundboard", "Soundboard is already open. Look for it on your taskbar.")
+        r.destroy()
+        return
     try:
         from ctypes import windll
         windll.shcore.SetProcessDpiAwareness(1)
@@ -1228,7 +1335,7 @@ def main():
     except Exception:
         pass
     root = tk.Tk()
-    ico = os.path.join(APP_DIR, "soundboard.ico")
+    ico = os.path.join(RES_DIR, "soundboard.ico")
     if os.path.exists(ico):
         try:
             root.iconbitmap(default=ico)

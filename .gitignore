@@ -4,3 +4,5 @@ sounds/
 __pycache__/
 node_modules/
 .cloudflare/
+build/
+dist/

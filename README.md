@@ -8,7 +8,27 @@ A small Windows soundboard that plays audio clips **through your microphone** (D
 - Optional mic passthrough for virtual-cable setups.
 - A phone remote through a small Cloudflare relay. It works on old iOS Safari, and you can add it to the Home Screen.
 
-## Install
+## Install (for friends)
+
+You don't need Python for this.
+
+1. Unzip `Soundboard-windows.zip` anywhere, for example into `Documents`, and open `Soundboard\Soundboard.exe`. Keep the whole folder together.
+2. Windows may show **Windows protected your PC** because the app isn't code-signed. Click **More info → Run anyway**.
+3. Say yes to adding Soundboard to your desktop and Start menu.
+4. If you don't have SteelSeries Sonar, the app walks you through installing the free [VB-Audio Virtual Cable](https://vb-audio.com/Cable/). Then pick **CABLE Output** as your mic in Discord or your game.
+5. Click **Add sounds** to make your own board, and **Pair a phone** to control it from your phone.
+
+Your settings and sounds are kept in `%APPDATA%\Soundboard`, so updating means replacing the folder; your board stays. **Settings → Open sounds folder** opens it.
+
+## Build the shareable app
+
+```powershell
+.\build.ps1
+```
+
+This writes `dist\Soundboard\` and `dist\Soundboard-windows.zip` (about 50 MB). Everyone who uses the build shares the relay at soundboard.ethmai.com, and each PC gets its own private board on it.
+
+## Install from source
 
 Requires Windows and Python 3.10+.
 
@@ -45,7 +65,7 @@ The app auto-selects either of these on first run if it finds one. **Monitor on*
 
 Global hotkeys don't fire while an app running as administrator has focus, unless the soundboard is also run as administrator.
 
-Settings and the clip list are saved in `config.json`. That file is git-ignored because it holds your remote key.
+Settings and the clip list are saved in `config.json` (next to the code when run from source, or in `%APPDATA%\Soundboard` for the packaged app). Keep it private: it holds your remote key.
 
 ## Phone remote
 
