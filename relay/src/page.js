@@ -49,6 +49,12 @@ export const PAGE = `<!DOCTYPE html>
   .pad .run { position: absolute; left: 8px; right: 8px; bottom: 6px; height: 3px; border-radius: 2px;
     background: rgba(30,28,26,.25); display: none; }
   .pad .run i { display: block; height: 3px; width: 0; border-radius: 2px; background: #1E1C1A; }
+  .group { width: 100%; padding: 14px 8px 2px; font-size: 15px; font-weight: 700; color: #A79E90; }
+  .group:first-child { padding-top: 2px; }
+  .group .star { width: 15px; height: 15px; fill: #F2A541; margin-right: 6px; vertical-align: -2px; }
+  .pad .star { position: absolute; top: 14px; right: 14px; width: 18px; height: 18px; fill: #F2A541; }
+  .pad.lit .star { fill: #1E1C1A; }
+  .pad.fav .name { margin-right: 22px; }
   .pad.down { -webkit-transform: scale(.965); transform: scale(.965); }
   .pad.lit { color: #1E1C1A; }
   .pad.lit .lip { display: none; }
@@ -160,6 +166,8 @@ export const PAGE = `<!DOCTYPE html>
     el.addEventListener("click", function () { if (!touched) fn(); touched = false; }, false);
   }
 
+  var STAR = '<svg class="star" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1.5l2.6 5.6 6.1.7-4.5 4.2 1.2 6L10 15l-5.4 3 1.2-6L1.3 7.8l6.1-.7z"/></svg>';
+
   function paint(p) {
     p.el.style.backgroundColor = p.lit ? p.color : mixc(CHASSIS, p.rgb, 0.2);
   }
@@ -172,25 +180,39 @@ export const PAGE = `<!DOCTYPE html>
       grid.innerHTML = '<div class="msg"><b>No sounds yet</b>Add some on your PC and they appear here as pads.</div>';
       return;
     }
-    for (var i = 0; i < clips.length; i++) (function (c) {
+    // favorites come first from the PC; give them and the rest a heading when there are both
+    var nfav = 0;
+    for (var k = 0; k < clips.length; k++) if (clips[k].fav) nfav++;
+    var split = nfav > 0 && nfav < clips.length;
+    function heading(text, star) {
+      var h = document.createElement("div");
+      h.className = "group";
+      h.innerHTML = star ? STAR : "";
+      h.appendChild(document.createTextNode(text));
+      grid.appendChild(h);
+    }
+    for (var i = 0; i < clips.length; i++) (function (c, i) {
+      if (split && i === 0) heading("Favorites", true);
+      if (split && i === nfav) heading("Other sounds", false);
       var cell = document.createElement("div"), el = document.createElement("div");
       var color = c.color || "#F2A541";
-      cell.className = "cell"; el.className = "pad";
-      el.innerHTML = '<span class="lip"></span><div class="name"></div><span class="len"></span><span class="run"><i></i></span>';
+      cell.className = "cell"; el.className = c.fav ? "pad fav" : "pad";
+      el.innerHTML = '<span class="lip"></span><div class="name"></div><span class="len"></span><span class="run"><i></i></span>' +
+        (c.fav ? STAR : "");
       el.childNodes[0].style.backgroundColor = color;
       el.childNodes[1].appendChild(document.createTextNode(c.name));
       el.childNodes[2].appendChild(document.createTextNode(len(c.dur)));
       cell.appendChild(el); grid.appendChild(cell);
-      var p = { el: el, bar: el.childNodes[3].firstChild, color: color, rgb: hex(color), dur: c.dur || 0, lit: false };
+      var p = { el: el, bar: el.childNodes[3].firstChild, color: color, rgb: hex(color), dur: c.dur || 0, lit: false, fav: !!c.fav };
       pads[c.id] = p; paint(p);
       press(el, function () { send({ t: "play", id: c.id }); });
-    })(clips[i]);
+    })(clips[i], i);
   }
 
   function light(p, on) {
     if (on === p.lit) { if (on && p.restart) run(p); return; }
     p.lit = on;
-    p.el.className = on ? "pad lit" : "pad";
+    p.el.className = "pad" + (p.fav ? " fav" : "") + (on ? " lit" : "");
     paint(p);
     if (on) run(p);
   }

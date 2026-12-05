@@ -42,7 +42,7 @@ try:
 except Exception:  # pragma: no cover
     qrcode = None
 
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 FROZEN = getattr(sys, "frozen", False)  # running as the packaged Soundboard.exe
 # bundled read-only files (icon) live next to the code; settings and sounds live in a
 # per-user folder when packaged, so every person who installs it has their own board
@@ -983,7 +983,7 @@ class App:
     # ---- LAN remote
     def remote_state(self):
         return {"clips": [{"id": c["id"], "name": c["name"], "color": pad_color(c.get("color", i)),
-                           "dur": round(self.clip_duration(c), 2)}
+                           "dur": round(self.clip_duration(c), 2), "fav": bool(c.get("fav"))}
                           for i, c in sorted(enumerate(list(self.cfg["clips"])), key=lambda ic: not ic[1].get("fav"))],
                 "playing": sorted(self.engine.playing_ids())}
 
