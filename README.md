@@ -87,7 +87,7 @@ The app auto-selects either of these on first run if it finds one. **Monitor on*
 - **Click** a tile to play it, and click it again while it plays to stop it. Taps on a paired phone work the same way. A hotkey pressed again restarts the clip instead.
 - **Favorites:** click the star in a tile's corner (or right-click → Add to favorites) to pin it. Favorites sit in their own group at the top, on your phone too.
 - **Search:** type in the search box, or press Ctrl+F, to show only the sounds whose names match. Esc clears it.
-- **Right-click** a tile to rename it, set or clear a global hotkey, change its volume (0–200%), reorder it, or remove it.
+- **Right-click** a tile to rename it, set or clear a global hotkey, change its volume (0–1000%: past 100% the sound is pushed into saturation so it gets louder, and the tile shows its level), reorder it, or remove it.
 - **Stop hotkey** sets a global key that stops everything.
 
 Global hotkeys don't fire while an app running as administrator has focus, unless the soundboard is also run as administrator.

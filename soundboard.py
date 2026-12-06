@@ -7,6 +7,7 @@ VB-Cable setups; not needed with Sonar, which already mixes your headset mic in)
 """
 import collections
 import json
+import math
 import os
 import secrets
 import shutil
@@ -42,7 +43,7 @@ try:
 except Exception:  # pragma: no cover
     qrcode = None
 
-VERSION = "1.0.7"
+VERSION = "1.0.8"
 FROZEN = getattr(sys, "frozen", False)  # running as the packaged Soundboard.exe
 # bundled read-only files (icon) live next to the code; settings and sounds live in a
 # per-user folder when packaged, so every person who installs it has their own board
@@ -156,6 +157,20 @@ def load_audio(path, rate):
     return np.ascontiguousarray(data, dtype=np.float32)
 
 
+SAT_KNEE = 0.8  # boosted sounds pass through untouched below this level and saturate smoothly above it
+
+
+def saturate(x):
+    """Soft-clip in place: identity up to SAT_KNEE, then a tanh curve that approaches full scale without
+    the harsh hard-clip crackle. Used only on sounds boosted past 100%, so they get genuinely louder."""
+    a = np.abs(x)
+    over = a > SAT_KNEE
+    if over.any():
+        room = 1.0 - SAT_KNEE
+        x[over] = np.sign(x[over]) * (SAT_KNEE + room * np.tanh((a[over] - SAT_KNEE) / room))
+    return x
+
+
 class Voice:
     __slots__ = ("data", "pos", "gain", "clip_id", "stopped")
 
@@ -241,6 +256,12 @@ class Bus:
         with self.lock:
             return {v.clip_id for v in self.voices if not v.stopped}
 
+    def set_gain(self, clip_id, gain):
+        with self.lock:
+            for v in self.voices:
+                if v.clip_id == clip_id:
+                    v.gain = gain
+
     def progress(self):
         with self.lock:
             return {v.clip_id: v.pos / max(1, len(v.data)) for v in self.voices if not v.stopped}
@@ -253,12 +274,15 @@ class Bus:
                 if v.stopped:
                     continue
                 n = min(frames, len(v.data) - v.pos)
-                out[:n] += v.data[v.pos:v.pos + n] * v.gain
+                g = v.gain * self.gain
+                chunk = v.data[v.pos:v.pos + n] * g
+                if g > 1.0:  # boosted: saturate this sound on its own instead of clipping the whole mix
+                    saturate(chunk)
+                out[:n] += chunk
                 v.pos += n
                 if v.pos < len(v.data):
                     alive.append(v)
             self.voices = alive
-        out *= self.gain
         if self.ring is not None:
             self.ring.read_add(out, self.ring_gain)
         np.clip(out, -1.0, 1.0, out=out)
@@ -311,6 +335,11 @@ class Engine:
     def stop(self, clip_id):
         self.mic.stop(clip_id)
         self.monitor.stop(clip_id)
+
+    def set_gain(self, clip_id, gain):
+        """Change a sound's volume while it plays (the volume window adjusts it live)."""
+        self.mic.set_gain(clip_id, gain)
+        self.monitor.set_gain(clip_id, gain)
 
     def stop_all(self):
         self.mic.stop()
@@ -1364,9 +1393,15 @@ class App:
             cv.create_polygon(star_points(sx, sy, 7.5), fill="", outline=sub, width=1.3)
         cv.create_text(15, h - 12, anchor="sw", text=c.get("hotkey") or "", fill=sub, font=font(9, "cond"))
         d = self.clip_duration(c)
+        right = w - 15
         if d:
             label = f"{d:.1f} s" if d < 10 else f"{int(d // 60)}:{int(d % 60):02d}"
-            cv.create_text(w - 15, h - 12, anchor="se", text=label, fill=sub, font=font(9, "cond"))
+            item = cv.create_text(right, h - 12, anchor="se", text=label, fill=sub, font=font(9, "cond"))
+            right = cv.bbox(item)[0] - 10
+        vol = int(round(float(c.get("volume", 1.0)) * 100))
+        if vol != 100:  # boosted sounds read in amber so they're easy to spot
+            cv.create_text(right, h - 12, anchor="se", text=f"{vol}%",
+                           fill=(INK if lit else AMBER) if vol > 100 else sub, font=font(9, "semibold"))
         if lit:
             x1 = 6 + (w - 12) * min(1.0, t["progress"])
             cv.create_rectangle(6, h - 7, w - 6, h - 5, fill=mix(col, INK, 0.25), outline="")
@@ -1450,13 +1485,94 @@ class App:
             self.render_clips()
 
     def set_volume(self, cid):
+        """Per-sound volume from silent to 1000%. The slider's left half covers 0-100% and its right half
+        100-1000% on a log scale, so normal adjustments and big boosts both get room. Changes apply live."""
         c = self.clip(cid)
-        v = simpledialog.askinteger("Clip volume", f"Volume for “{c['name']}” (0–200%):",
-                                    initialvalue=int(round(c.get("volume", 1.0) * 100)),
-                                    minvalue=0, maxvalue=200, parent=self.root)
-        if v is not None:
-            c["volume"] = v / 100
+        old = float(c.get("volume", 1.0))
+        win = tk.Toplevel(self.root, bg=PANEL)
+        win.title("Sound volume")
+        win.transient(self.root)
+        win.resizable(False, False)
+        box = tk.Frame(win, bg=PANEL, padx=28, pady=22)
+        box.pack()
+        tk.Label(box, text=c["name"], bg=PANEL, fg=FG, font=font(15, "semibold")).pack(anchor="w")
+        tk.Label(box, text="Only this sound changes. Past 100% it's pushed into saturation, so it gets louder "
+                           "and crunchier.", bg=PANEL, fg=MUTED, font=font(10), wraplength=380,
+                 justify="left").pack(anchor="w", pady=(4, 14))
+        row = tk.Frame(box, bg=PANEL)
+        row.pack(fill="x")
+        readout = tk.Label(row, bg=PANEL, fg=FG, font=font(26, "semibold"), width=5, anchor="w")
+        readout.pack(side="left")
+        word = tk.Label(row, bg=PANEL, fg=MUTED, font=font(11))
+        word.pack(side="left", padx=(4, 0), pady=(10, 0))
+
+        to_pos = lambda vol: vol / 2 if vol <= 1 else 0.5 + math.log10(min(10.0, vol)) / 2
+        to_vol = lambda pos: pos * 2 if pos <= 0.5 else 10 ** ((pos - 0.5) * 2)
+        pos = tk.DoubleVar(value=to_pos(old))
+
+        def describe(vol):
+            pct = int(round(vol * 100))
+            readout.configure(text=f"{pct}%", fg=AMBER if pct > 100 else FG)
+            word.configure(text="Muted" if pct == 0 else "Quiet" if pct < 70 else "Normal" if pct <= 130 else
+                           "Loud" if pct <= 300 else "Very loud" if pct < 1000 else "Maximum")
+
+        def apply(vol):
+            vol = round(max(0.0, min(10.0, vol)), 2)
+            c["volume"] = vol
+            self.engine.set_gain(cid, vol)
+            describe(vol)
+            self._draw_pad(cid)
+            return vol
+
+        def on_slide(_=None):
+            v = to_vol(pos.get())
+            # snap to 100% near the middle so "normal" is easy to land on
+            apply(1.0 if abs(v - 1.0) < 0.04 else v)
+
+        sl = theme.slider(box, pos, on_slide, to=1.0)
+        sl.configure(resolution=0.002, length=380)
+        sl.pack(fill="x", pady=(10, 2))
+        ticks = tk.Frame(box, bg=PANEL)
+        ticks.pack(fill="x")
+        for text, side in (("0%", "left"), ("1000%", "right")):
+            tk.Label(ticks, text=text, bg=PANEL, fg=MUTED, font=font(9)).pack(side=side)
+        tk.Label(ticks, text="100%", bg=PANEL, fg=MUTED, font=font(9)).place(relx=0.5, anchor="n")
+
+        presets = tk.Frame(box, bg=PANEL)
+        presets.pack(fill="x", pady=(14, 0))
+
+        def preset(vol):
+            pos.set(to_pos(vol))
+            apply(vol)
+
+        for label, vol in (("Quiet", 0.5), ("Normal", 1.0), ("Loud", 2.0), ("Very loud", 4.0), ("Max", 10.0)):
+            ttk.Button(presets, text=label, command=lambda v=vol: preset(v)).pack(side="left", padx=(0, 6))
+
+        btns = tk.Frame(box, bg=PANEL)
+        btns.pack(fill="x", pady=(20, 0))
+
+        def done():
             self.save_config()
+            win.destroy()
+
+        def cancel():
+            pos.set(to_pos(old))
+            apply(old)
+            win.destroy()
+
+        ttk.Button(btns, text="Done", style="Primary.TButton", command=done).pack(side="right")
+        ttk.Button(btns, text="Cancel", command=cancel).pack(side="right", padx=8)
+        ttk.Button(btns, text="Play to test", style="Quiet.TButton", command=lambda: self.tap(cid)).pack(side="left")
+        win.protocol("WM_DELETE_WINDOW", cancel)
+        win.bind("<Escape>", lambda _: cancel())
+        win.bind("<Return>", lambda _: done())
+        describe(old)
+        win.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - win.winfo_reqwidth()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - win.winfo_reqheight()) // 3
+        win.geometry(f"+{max(0, x)}+{max(0, y)}")
+        win.grab_set()
+        sl.focus_set()
 
     def move(self, cid, d):
         """Swap with the next pad in the same group (favorites or the rest), so the move is always visible."""
