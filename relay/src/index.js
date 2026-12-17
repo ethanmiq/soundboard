@@ -13,6 +13,11 @@ import { FAVICON_SVG, FAVICON_ICO_B64, TOUCH_ICON_B64 } from "./icons.js";
 const ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_MSG = 64 * 1024;
 const CODE_TTL_MS = 10 * 60 * 1000;
+// Wrong pairing codes allowed per window: per address (an IPv6 /64 counts as one address,
+// since anyone with one has billions of them) and in total. The total is what stops a guesser
+// spread over many addresses: 50 guesses out of a million codes is a 1 in 20,000 chance.
+const IP_MAX_FAILS = 10;
+const GLOBAL_MAX_FAILS = 50;
 
 async function sha256(text) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -123,7 +128,17 @@ export class Room extends DurableObject {
 export class Pairing extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.fails = new Map(); // ip -> [timestamps]
+    this.fails = new Map(); // address -> [timestamps]; the global count is in storage
+  }
+
+  // An IPv6 address counts by its /64, the block one household or server is given.
+  static addressKey(ip) {
+    if (!ip.includes(":")) return ip;
+    const [head, tail = ""] = ip.toLowerCase().split("::");
+    const left = head ? head.split(":") : [];
+    const right = tail ? tail.split(":") : [];
+    const full = [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+    return full.slice(0, 4).map((part) => part.replace(/^0+(?=.)/, "")).join(":") + "::/64";
   }
 
   async create(d, k) {
@@ -141,13 +156,19 @@ export class Pairing extends DurableObject {
 
   async redeem(code, ip) {
     const now = Date.now();
-    const recent = (this.fails.get(ip) || []).filter((t) => now - t < CODE_TTL_MS);
-    if (recent.length >= 10) return { error: "Too many wrong codes. Try again in a few minutes." };
+    const address = Pairing.addressKey(ip);
+    const recent = (this.fails.get(address) || []).filter((t) => now - t < CODE_TTL_MS);
+    const everyone = ((await this.ctx.storage.get("fails")) || []).filter((t) => now - t < CODE_TTL_MS);
+    if (recent.length >= IP_MAX_FAILS || everyone.length >= GLOBAL_MAX_FAILS) {
+      return { error: "Too many wrong codes. Try again in a few minutes." };
+    }
     const key = "code:" + code;
     const v = /^\d{6}$/.test(code) ? await this.ctx.storage.get(key) : null;
     if (!v || v.exp < now) {
       recent.push(now);
-      this.fails.set(ip, recent);
+      this.fails.set(address, recent);
+      everyone.push(now);
+      await this.ctx.storage.put("fails", everyone);
       return { error: "That code didn't match. Check the code on your PC." };
     }
     await this.ctx.storage.delete(key);

@@ -112,7 +112,7 @@ The PC and the phone both open outbound WebSockets to a per-PC Durable Object, s
 
 - The PC holds a secret that only it knows. The first connection claims the device ID, and impostor PCs are refused after that.
 - Phones present a key, and the relay stores only its SHA-256 hash.
-- Pairing codes are single-use and expire after 10 minutes. Wrong guesses are rate-limited per IP address.
+- Pairing codes are single-use and expire after 10 minutes. Wrong guesses are limited to 10 per address (an IPv6 /64 counts as one) and 50 in total every 10 minutes, so spreading guesses over many addresses doesn't help.
 
 ### Running your own relay
 
